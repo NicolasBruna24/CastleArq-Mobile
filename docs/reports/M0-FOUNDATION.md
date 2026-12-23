@@ -1,11 +1,13 @@
 # Informe M0 — Foundation & Environment Discovery (recuperación)
 
-Fecha: 2026-12-20. Rama: `main`.
-Resultado: **M0 COMPLETADA TÉCNICAMENTE y validada humanamente en la
-pantalla inicial** en un teléfono Android físico. Quedan pendientes de
-confirmación humana el funcionamiento en modo avión y el reinicio de la
-aplicación (§8); M0 no se da por cerrada al 100% hasta confirmarlas. No
-se avanzó a M1.
+Fecha: 2026-12-20. Cierre oficial: 2026-12-22. Rama: `main`.
+Resultado: **M0 CERRADA OFICIALMENTE**. Completada técnicamente el
+2026-12-20 (Flutter 3.50.3, Dart 3.14.3, JDK 17, Android SDK 36/37, APK
+debug generado y validado) y validada humanamente en un teléfono Android
+físico: instalación, ejecución y renderizado de la pantalla inicial
+(§8) y, posteriormente, funcionamiento en modo avión sin Wi-Fi ni datos
+móviles y mantenimiento del estado inicial de workstation desconectada
+tras cerrar y volver a abrir la aplicación (§9). No se avanzó a M1.
 
 Este informe sustituye al estado parcial anterior (entorno sin Flutter,
 Dart, Android SDK ni ADB). Ese bloqueo ya no aplica: el entorno preparado
@@ -125,7 +127,8 @@ APK generado:
 - **Validación en teléfono físico**: en esta pasada `adb devices` no
   mostraba dispositivos; solo se compiló y se probó con widget test.
   La instalación y la pantalla inicial fueron luego confirmadas por el
-  usuario (§8); quedan pendientes modo avión y reinicio (§8.2).
+  usuario (§8); quedaron pendientes modo avión y reinicio (§8.2),
+  confirmados posteriormente y con M0 cerrada oficialmente en §9.
 - Linux desktop no disponible (sin `clang++`, `ninja`, GTK 3.0): fuera
   del alcance de M0 (Android). No se instalaron herramientas globales.
 - `flutter_lints` se mantiene en `^5.0.0` (resuelto 5.0.0); la plantilla
@@ -267,8 +270,8 @@ de §7.4.
 ### 7.5 Limitaciones pendientes
 
 - **Instalación y validación en teléfono físico**: confirmadas por el
-  usuario para la pantalla inicial (§8); pendientes modo avión y
-  reinicio (§8.2).
+  usuario para la pantalla inicial (§8); pendientes en ese momento modo
+  avión y reinicio (§8.2), confirmados posteriormente en §9.
 - Sin commits ni push en esta intervención. El primer commit local
   quedó autorizado para M0-CLOSE (§8.5).
 - Compilación no determinista: los APK de la copia limpia y del
@@ -305,6 +308,11 @@ dispositivos, por lo que no se atribuye la instalación al ADB de este
 entorno.
 
 ### 8.2 Comprobaciones pendientes (no confirmadas)
+
+Estado al cierre de M0-CLOSE (2026-12-20). Estas comprobaciones fueron
+confirmadas posteriormente por el usuario; el cierre oficial y la
+evidencia quedan registrados en §9 y esta sección se conserva como
+historial de lo que entonces estaba pendiente.
 
 No se ha aportado confirmación de estas comprobaciones y no se
 declaran como realizadas:
@@ -367,6 +375,52 @@ sin push. Mensaje:
 
 ```text
 feat: establish CastleArq Mobile foundation (M0)
+```
+
+El hash del commit se registra en el informe final de cierre
+entregado con esta intervención (no en este archivo, para no dejar el
+árbol sucio tras el commit), junto con la comprobación de que el
+árbol de trabajo queda limpio.
+
+## 9. Cierre oficial de M0 — Validación física completada (2026-12-22)
+
+Intervención exclusivamente documental, autorizada expresamente. No se
+modificó código ni dependencias, no se avanzó a M1, no se hizo push y
+no se tocaron CastleArq Core ni CastleArq Desktop.
+
+### 9.1 Confirmación aportada por el usuario
+
+El usuario confirma que CastleArq Mobile funciona correctamente en un
+teléfono Android físico en las dos comprobaciones que quedaban
+pendientes tras M0-CLOSE (§8.2):
+
+| Comprobación | Resultado confirmado |
+|---|---|
+| Funcionamiento en modo avión | Correcto, sin Wi-Fi ni datos móviles |
+| Cierre y reapertura de la aplicación | Correcto; se mantiene el estado inicial de workstation desconectada |
+
+Junto con la validación de §8.1 (instalación, ejecución, renderizado
+de la pantalla inicial, estado desconectado y botón de conexión
+deshabilitado), quedan cubiertas todas las comprobaciones humanas de
+M0. Esta confirmación fue aportada por el usuario fuera del entorno
+del agente; no se le atribuye una ejecución mediante el ADB de este
+entorno.
+
+### 9.2 Declaración de cierre
+
+**M0 — Foundation & Environment Discovery queda oficialmente
+cerrada** el 2026-12-22. Los criterios técnicos de §5 y las
+validaciones humanas de §8.1 y §9.1 están completos. Ninguna fase
+posterior a M0 está implementada.
+
+### 9.3 Segundo commit local
+
+Autorizado expresamente por la instrucción de cierre. Rama `main`,
+sin push y exclusivamente documental (este informe, `README.md`,
+`docs/roadmap/ROADMAP.md` y `AGENTS.md`). Mensaje:
+
+```text
+docs: confirm physical device validation and close M0
 ```
 
 El hash del commit se registra en el informe final de cierre

@@ -34,7 +34,9 @@ Instrucciones para agentes de desarrollo que trabajen en este repositorio.
 
 ## Estado del proyecto
 
-- Fase M0: ver `docs/reports/M0-FOUNDATION.md`.
+- Fase M0: cerrada oficialmente el 2026-12-22; ver
+  `docs/reports/M0-FOUNDATION.md` (§9). No avanzar a M1 sin
+  autorización explícita.
 - Arquitectura: `docs/architecture/OVERVIEW.md`.
 - Roadmap: `docs/roadmap/ROADMAP.md`.
 

@@ -8,16 +8,17 @@ dispositivo.
 
 ## Estado actual
 
-- Fase: **M0 — Foundation & Environment Discovery**, completada
-  técnicamente el 2026-12-20 (Flutter 3.50.3, Dart 3.14.3, JDK 17,
-  Android SDK 36/37, APK debug generado y validado) y validada
-  humanamente en un teléfono Android físico: instalación, ejecución y
-  renderizado de la pantalla inicial confirmados por el usuario
-  (ver `docs/reports/M0-FOUNDATION.md` §8). Quedan pendientes de
-  confirmación el funcionamiento en modo avión y el reinicio de la
-  aplicación, por lo que M0 no se da por cerrada al 100% hasta
-  confirmarlas. El primer commit local se realizó en M0-CLOSE, sin
-  push; no se avanzó a M1.
+- Fase: **M0 — Foundation & Environment Discovery**, **cerrada
+  oficialmente el 2026-12-22**. Completada técnicamente el 2026-12-20
+  (Flutter 3.50.3, Dart 3.14.3, JDK 17, Android SDK 36/37, APK debug
+  generado y validado) y validada humanamente en un teléfono Android
+  físico: instalación, ejecución y renderizado de la pantalla inicial
+  (`docs/reports/M0-FOUNDATION.md` §8), funcionamiento en modo avión
+  sin Wi-Fi ni datos móviles y mantenimiento del estado inicial de
+  workstation desconectada tras cerrar y volver a abrir la aplicación
+  (§9). El primer commit local se realizó en M0-CLOSE y el segundo,
+  exclusivamente documental, cierra M0; ninguno se hizo push y no se
+  avanzó a M1.
 - La pantalla inicial existe y representa correctamente el estado
   **desconectado**: todavía no existe una workstation vinculada y el botón
   de conexión está deshabilitado como funcionalidad pendiente.
