@@ -29,9 +29,11 @@ class HomeScreen extends StatelessWidget {
                         color: status.indicatorColor,
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        'Workstation: ${status.label}',
-                        style: theme.textTheme.titleMedium,
+                      Expanded(
+                        child: Text(
+                          'Workstation: ${status.label}',
+                          style: theme.textTheme.titleMedium,
+                        ),
                       ),
                     ],
                   ),

@@ -35,7 +35,9 @@ Instrucciones para agentes de desarrollo que trabajen en este repositorio.
 ## Estado del proyecto
 
 - Fase M0: cerrada oficialmente el 2026-12-22; ver
-  `docs/reports/M0-FOUNDATION.md` (§9). No avanzar a M1 sin
+  `docs/reports/M0-FOUNDATION.md` (§9).
+- Fase M1: cerrada oficialmente el 2026-12-24; ver
+  `docs/reports/M1-CLOSE.md` (§5). No avanzar a M2 sin
   autorización explícita.
 - Arquitectura: `docs/architecture/OVERVIEW.md`.
 - Roadmap: `docs/roadmap/ROADMAP.md`.
@@ -44,5 +46,6 @@ Instrucciones para agentes de desarrollo que trabajen en este repositorio.
 
 - Organización feature-first bajo `lib/src/features/<feature>/`.
 - Dependencias mínimas: solo añadir paquetes con justificación concreta y
-  registrada. En M0 solo se usan los SDK de Flutter y `flutter_lints`.
+  registrada. En M0/M1 solo se usan los SDK de Flutter, `flutter_lints`
+  y `material_ui` (justificada en `docs/reports/M0-FOUNDATION.md` §3.4).
 - Estado inicial: desconectado, sin workstation vinculada.
