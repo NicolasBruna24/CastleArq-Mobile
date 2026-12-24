@@ -1,65 +1,149 @@
 # CastleArq Mobile
 
-Cliente móvil de CastleArq, el ecosistema de inteligencia artificial local
-con filosofía Intel-first y Linux-first. CastleArq Mobile permitirá acceder
-desde el teléfono a la infraestructura personal de IA que reside en la
-workstation del usuario (CastleArq Core), sin ejecutar inferencia en el
-dispositivo.
+> **Experimental / pre-alpha.** M0 and M1 are closed; no later phase is
+> implemented yet.
 
-## Estado actual
+CastleArq Mobile is the mobile client of the CastleArq ecosystem. Its
+goal is to let a user reach personal AI infrastructure that runs on
+their own workstation, rather than executing inference on the phone.
 
-- Fase: **M0 — Foundation & Environment Discovery**, **cerrada
-  oficialmente el 2026-12-22**. Completada técnicamente el 2026-12-20
-  (Flutter 3.50.3, Dart 3.14.3, JDK 17, Android SDK 36/37, APK debug
-  generado y validado) y validada humanamente en un teléfono Android
-  físico: instalación, ejecución y renderizado de la pantalla inicial
-  (`docs/reports/M0-FOUNDATION.md` §8), funcionamiento en modo avión
-  sin Wi-Fi ni datos móviles y mantenimiento del estado inicial de
-  workstation desconectada tras cerrar y volver a abrir la aplicación
-  (§9). El primer commit local se realizó en M0-CLOSE y el segundo,
-  exclusivamente documental, cierra M0; ninguno se hizo push y no se
-  avanzó a M1.
-- La pantalla inicial existe y representa correctamente el estado
-  **desconectado**: todavía no existe una workstation vinculada y el botón
-  de conexión está deshabilitado como funcionalidad pendiente.
-- No hay chat, red, autenticación, inferencia ni persistencia implementadas.
-  Ver `docs/reports/M0-FOUNDATION.md` para evidencia y bloqueos.
+The ecosystem is Intel-first, but this app does **not** require Intel
+hardware, and it does **not** currently run real inference. Today it
+is a local demonstration experience: simulated replies, no network,
+no models, no persistence.
 
-## Requisitos
+**Status:** experimental / pre-alpha. The repository is being prepared
+for its first public release as an open-source experimental project.
+Until the repository is created, no public links to it are included
+here.
 
-- Flutter stable (con Dart) y Android SDK con `platform-tools` (ADB).
-- JDK 17 (17.0.21.1 en `$JAVA_HOME`, seleccionado
-  en la configuración de Flutter). Verificar con `flutter doctor -v`.
-- Android SDK instalado y `ANDROID_HOME` / `ANDROID_SDK_ROOT` definidos.
-  Instrucciones verificables en `docs/reports/M0-FOUNDATION.md`.
+## Screenshots
 
-## Ejecución
+Real captures from the validated physical device (Xiaomi
+23090RA98G, Android 16 / API 36). All chat replies shown are
+**simulated local demonstrations**, not model output.
 
-Con Flutter disponible:
+<p align="center">
+  <img src="docs/screenshots/chat-empty.png" width="220" alt="Empty chat in local demonstration mode, workstation disconnected">
+  <img src="docs/screenshots/chat-simulated-reply.png" width="220" alt="Chat with a labelled simulated reply">
+  <img src="docs/screenshots/chat-light.png" width="220" alt="Chat in light theme">
+</p>
+<p align="center">
+  <img src="docs/screenshots/chat-dark.png" width="220" alt="Chat in dark theme">
+  <img src="docs/screenshots/workstation.png" width="220" alt="Workstation screen, disconnected, connect action disabled">
+  <img src="docs/screenshots/appearance.png" width="220" alt="Appearance screen with System, Light and Dark themes">
+</p>
 
-```sh
-scripts/bootstrap.sh   # doctor, pub get, format, analyze, test, build APK
-```
+## Relationship with the rest of CastleArq
 
-O manualmente:
+- **CastleArq Core** — the workstation-side service where inference
+  would run in future phases. Not connected yet.
+- **CastleArq Desktop** — the desktop client of the ecosystem. This
+  repository is independent of it.
+- **CastleArq Mobile** (this repository) — the Android client. In M1
+  it only simulates the chat experience locally.
 
-```sh
-flutter pub get
-flutter run
-flutter build apk --debug
-```
+## Current status (M0 + M1 closed)
 
-## Estructura
+- **M0 — Foundation & Environment Discovery:** closed 2026-12-22.
+- **M1 — Chat Experience:** closed 2026-12-24. Validated on a
+  physical Android device (Xiaomi 23090RA98G, Android 16 / API 36).
+  One documented exception: physical error/retry testing was not
+  executable with the current build (the mock provider never fails
+  by default), so that behaviour is covered only by automated tests.
+  See `docs/reports/M1-CLOSE.md`.
+
+## What is implemented
+
+- Chat screen as the home experience, in a clearly labelled local
+  demonstration mode: simulated Spanish replies, typing indicator,
+  error banner with retry (automated tests only, see above).
+- Connection banner showing the workstation as disconnected
+  (`WorkstationStatus`), with a disabled "connect" action.
+- Secondary Workstation screen and Appearance screen.
+- Appearance themes: System / Light / Dark, kept **in memory only**
+  (resetting the app returns to System).
+- Responsive layouts validated at 320×568 and 412×915, including
+  text scaling up to 2.0 in automated tests.
+- No network, no authentication, no persistence, no real models.
+
+## What is planned (not implemented)
+
+Future phases are provisional and require explicit authorisation
+before starting. See `docs/PUBLIC-ROADMAP.md` and
+`docs/roadmap/ROADMAP.md`:
+
+- M2 — Local workstation connectivity
+- M3 — Streaming & cancellation
+- M4 — Conversation persistence
+- M5 — CastleArq Core integration
+- M6 — Authentication & device pairing
+- M7 — Secure remote access
+- M8 — Multimodal input
+- M9 — Workstation power management
+- M10 — Agents & tools
+- M11 — Multimedia generation
+- M12 — Personal memory
+
+## Architecture
+
+Feature-first Flutter layout:
 
 ```text
 lib/
-  main.dart                    Entrada de la aplicación
-  src/app.dart                 MaterialApp, tema claro/oscuro del sistema
-  src/features/home/           Pantalla inicial y estado de workstation
-test/widget_test.dart          Prueba de widget de la pantalla inicial
-android/                       Estructura Android generada con Flutter 3.50.3
-                               (Gradle 9.5.0, AGP 9.3.1, Kotlin 2.4.20)
-docs/                          Arquitectura, roadmap e informes de fase
+  main.dart                            Entry point
+  src/app.dart                         MaterialApp, owns ThemeController
+  src/features/chat/                   Domain, controller, mock provider, UI
+  src/features/home/                   Workstation screen + status
+  src/features/settings/               Theme controller + appearance screen
+test/                                   39 tests (unit, widget, responsive)
 ```
 
-Arquitectura: `docs/architecture/OVERVIEW.md`. Roadmap: `docs/roadmap/ROADMAP.md`.
+Thin client: inference belongs on the workstation, never on the
+phone. State is in-memory only; the inference provider is injected,
+so a future real provider can replace the mock without touching the
+domain or presentation. Details: `docs/architecture/OVERVIEW.md`
+and `docs/architecture/M1-CHAT-ARCHITECTURE.md`.
+
+## Requirements and build
+
+- Flutter `>=3.50.3` (Dart `^3.14.3`), Android SDK with
+  `platform-tools`, JDK 17.
+- Verified with Flutter 3.50.3 / Dart 3.14.3.
+
+```sh
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --debug
+```
+
+Or `scripts/bootstrap.sh` (doctor, pub get, format, analyze, test,
+debug APK). Full details: `docs/BUILDING.md`.
+
+## Known limitations
+
+- Demonstration only: replies are fixed simulated texts, not model
+  output.
+- No workstation connection, no network, no persistence, no
+  authentication.
+- Themes are not saved across restarts.
+- Only Android is present in this repository; other platforms are
+  not claimed.
+- Compatibility has only been physically validated on one device
+  (Android 16 / API 36); no broader compatibility is claimed.
+- Screenshots in this repository are real captures from one
+  validated device; they show only the local demonstration mode.
+
+## License
+
+Licensed under the Apache License, Version 2.0. See `LICENSE` for
+the full text. Third-party dependencies keep their own licences
+(BSD-3-Clause and Apache 2.0); see `docs/reports/PUBLISHING-AUDIT.md`
+for the inventory.
+
+## Contributing
+
+See `CONTRIBUTING.md`. Security reports: see `SECURITY.md`.
+
+Spanish version: `README.es.md`.

@@ -13,8 +13,38 @@ build/
 *.apk
 *.aab
 **/android/**/local.properties
+android/local.properties
+android/key.properties
+**/android/**/key.properties
 **/android/**/GeneratedPluginRegistrant.java
 **/android/**/generated_plugin_registrant.*
+
+# Signing and secret material (never commit)
+*.keystore
+*.jks
+*.pem
+*.p12
+*.p8
+keystore.properties
+**/keystore.properties
+*.key
+!*.key.pub
+
+# Environment / secret-bearing configuration
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.secret
+*.secrets
+secrets.json
+secrets.yaml
+secrets.yml
+config/secrets/*
+!config/secrets/*.example
+!config/secrets/*.sample
+!config/secrets/*.template
 
 # Coverage and caches
 coverage/
