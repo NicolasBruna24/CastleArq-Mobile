@@ -18,6 +18,18 @@ import javax.net.ssl.SSLException
 
 internal class LanChannel(private val connectivity: ConnectivityManager?) :
     MethodChannel.MethodCallHandler {
+    private var active: Pair<Long, Socket>? = null
+    private var cancelledThrough = -1L
+
+    @Synchronized fun cancel(id: Long) {
+        cancelledThrough = maxOf(cancelledThrough, id)
+        active?.takeIf { it.first == id }?.let { runCatching { it.second.close() } }
+    }
+
+    @Synchronized fun close() {
+        cancelledThrough = Long.MAX_VALUE
+        active?.let { runCatching { it.second.close() } }
+    }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         if (call.method != "exchange") return result.notImplemented()
@@ -39,10 +51,13 @@ internal class LanChannel(private val connectivity: ConnectivityManager?) :
             "configuration"
         } catch (_: Exception) {
             "disconnected"
+        } finally {
+            synchronized(this) { active = null }
         }
         result.error(error, null, null)
     }
 
+    @androidx.annotation.RequiresApi(29)
     private fun exchange(call: MethodCall): ByteArray {
         val ip = requireNotNull(call.argument<String>("ip"))
         val port = requireNotNull(call.argument<Int>("port"))
@@ -73,6 +88,11 @@ internal class LanChannel(private val connectivity: ConnectivityManager?) :
             return minOf(left, limit.toLong()).toInt()
         }
         Socket(Proxy.NO_PROXY).use { raw ->
+            val id = requireNotNull(call.argument<Number>("id")).toLong()
+            synchronized(this) {
+                if (id <= cancelledThrough) throw IOException()
+                active = Pair(id, raw)
+            }
             network.bindSocket(raw)
             raw.connect(InetSocketAddress(target, port), remaining(6000))
             if (raw.localAddress != source.address) throw IOException()

@@ -428,7 +428,7 @@ void main() {
           details: invite,
         );
       });
-      final android = LanClient(station, const AndroidLanTransport());
+      final android = LanClient(station, AndroidLanTransport());
       await runZoned(
         () async {
           final device = await android.pair(invitation, code);

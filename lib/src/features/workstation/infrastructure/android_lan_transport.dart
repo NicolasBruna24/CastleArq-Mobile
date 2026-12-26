@@ -2,16 +2,28 @@ import 'package:flutter/services.dart';
 
 import 'lan_client.dart';
 
-final class AndroidLanTransport implements LanTransport {
-  const AndroidLanTransport();
+final class AndroidLanTransport implements CancellableLanTransport {
+  static int _nextId = DateTime.now().microsecondsSinceEpoch;
+  int? _active;
+
+  @override
+  Future<void> cancel() async {
+    final id = _active;
+    if (id == null) return;
+    const controls = MethodChannel('dev.nicobrunaf.castlearq_mobile/pairing');
+    await controls.invokeMethod<void>('cancel', id);
+  }
 
   static const _channel = MethodChannel('dev.nicobrunaf.castlearq_mobile/lan');
 
   @override
   Future<Uint8List> exchange(LanRequest request) async {
     final station = request.workstation;
+    if (_active != null) throw const LanException(LanFailure.busy);
+    _active = ++_nextId;
     try {
       final response = await _channel.invokeMethod<Uint8List>('exchange', {
+        'id': _active,
         'ip': station.endpoint.ip,
         'port': station.endpoint.port,
         'serverId': station.serverId,
@@ -32,6 +44,8 @@ final class AndroidLanTransport implements LanTransport {
           orElse: () => LanFailure.disconnected,
         ),
       );
+    } finally {
+      _active = null;
     }
   }
 }

@@ -10,6 +10,9 @@ import 'package:castlearq_mobile/src/features/chat/presentation/widgets/typing_i
 import 'package:castlearq_mobile/src/features/home/home_screen.dart';
 import 'package:castlearq_mobile/src/features/home/workstation_status.dart';
 import 'package:castlearq_mobile/src/features/settings/application/theme_controller.dart';
+import 'package:castlearq_mobile/src/features/workstation/application/pairing_controller.dart';
+import 'package:castlearq_mobile/src/features/workstation/infrastructure/android_lan_transport.dart';
+import 'package:castlearq_mobile/src/features/workstation/infrastructure/pairing_platform.dart';
 import 'package:castlearq_mobile/src/features/settings/presentation/appearance_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -32,11 +35,16 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> {
   late final ChatController _controller;
+  late final PairingController _pairing;
   final ScrollController _scrollController = ScrollController();
 
   @override
   void initState() {
     super.initState();
+    _pairing = PairingController(
+      AndroidPairingPlatform(),
+      AndroidLanTransport(),
+    )..restore();
     _controller = ChatController(
       provider: widget.provider ?? MockInferenceProvider(),
     );
@@ -45,6 +53,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    _pairing.dispose();
     _controller.removeListener(_scrollToBottom);
     _controller.dispose();
     _scrollController.dispose();
@@ -69,9 +78,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _openWorkstation(BuildContext context) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => HomeScreen(status: widget.status),
-      ),
+      MaterialPageRoute<void>(builder: (_) => HomeScreen(pairing: _pairing)),
     );
   }
 
@@ -119,9 +126,17 @@ class _ChatScreenState extends State<ChatScreen> {
                     maxHeight: _controller.errorMessage != null
                         ? constraints.maxHeight * 0.3
                         : constraints.maxHeight * 0.4,
-                    child: ConnectionBanner(
-                      status: widget.status,
-                      isDemonstrationMode: isDemonstrationMode,
+                    child: ListenableBuilder(
+                      listenable: _pairing,
+                      builder: (_, _) => ConnectionBanner(
+                        status: _pairing.linked
+                            ? WorkstationStatus.linked
+                            : _pairing.deviceId != null ||
+                                  _pairing.stage == PairingStage.locked
+                            ? WorkstationStatus.pending
+                            : widget.status,
+                        isDemonstrationMode: isDemonstrationMode,
+                      ),
                     ),
                   ),
                   if (_controller.errorMessage != null)

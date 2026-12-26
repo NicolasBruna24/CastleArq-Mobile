@@ -58,7 +58,7 @@ final class LanTls {
                 && expected.getCofactor() == actual.getCofactor());
     }
 
-    private static X509Certificate root(byte[] der, String pin) throws GeneralSecurityException {
+    static X509Certificate root(byte[] der, String pin) throws GeneralSecurityException {
         require(der.length > 0 && der.length <= 4096 && pin.matches("[0-9a-f]{64}"));
         StringBuilder hex = new StringBuilder();
         for (byte b : MessageDigest.getInstance("SHA-256").digest(der)) {
@@ -90,6 +90,7 @@ final class LanTls {
         return context;
     }
 
+    @androidx.annotation.RequiresApi(29)
     private static void verifyPeer(SSLSocket socket, String ip, X509Certificate ca)
             throws GeneralSecurityException, IOException {
         socket.setEnabledProtocols(new String[]{TLS});
@@ -131,6 +132,7 @@ final class LanTls {
     }
 
     /** Recibe un TCP conectado. El plazo absoluto cubre también escritura y goteo. */
+    @androidx.annotation.RequiresApi(29)
     static byte[] exchange(Socket raw, String ip, int port, byte[] der, String pin,
                            byte[] request, long expiresAt, int timeoutMs)
             throws GeneralSecurityException, IOException {

@@ -1,0 +1,4 @@
+<resources>
+    <string name="pairing_scan">Centra el QR de CastleArq Core en la cámara</string>
+    <string name="pairing_cancel">Cancelar</string>
+</resources>

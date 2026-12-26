@@ -4,10 +4,15 @@ import 'dart:typed_data';
 
 part 'lan_models.dart';
 part 'lan_http.dart';
+part 'pairing_record.dart';
 
 /// Un intercambio TLS por llamada. El transporte posee y libera el socket.
 abstract interface class LanTransport {
   Future<Uint8List> exchange(LanRequest request);
+}
+
+abstract interface class CancellableLanTransport implements LanTransport {
+  Future<void> cancel();
 }
 
 enum LanFailure {

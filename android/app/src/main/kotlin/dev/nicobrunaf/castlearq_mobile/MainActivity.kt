@@ -1,28 +1,71 @@
 package dev.nicobrunaf.castlearq_mobile
 
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.os.Build
+import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
 
 class MainActivity : FlutterActivity() {
-    private var lan: MethodChannel? = null
+    private val channels = mutableListOf<MethodChannel>()
+    private val camera = PairingCamera(this)
+    private lateinit var lan: LanChannel
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
-        lan = MethodChannel(
-            messenger, "dev.nicobrunaf.castlearq_mobile/lan",
-            StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue()
-        ).also {
-            it.setMethodCallHandler(LanChannel(getSystemService(ConnectivityManager::class.java)))
+        fun background(name: String, handler: MethodChannel.MethodCallHandler) {
+            channels += MethodChannel(
+                messenger, "dev.nicobrunaf.castlearq_mobile/$name",
+                StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue()
+            ).also { it.setMethodCallHandler(handler) }
+        }
+        lan = LanChannel(getSystemService(ConnectivityManager::class.java))
+        background("lan", lan)
+        background("credentials", CredentialChannel(applicationContext))
+        // La cancelación no puede esperar en la cola que atiende el socket.
+        val controls = MethodChannel(messenger, "dev.nicobrunaf.castlearq_mobile/pairing")
+        channels += controls
+        controls.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "scan" -> {
+                    if (Build.VERSION.SDK_INT < 29) {
+                        result.error("unsupported", null, null)
+                    } else {
+                        window.addFlags(FLAG_SECURE)
+                        camera.scan(result)
+                    }
+                }
+                "leave" -> {
+                    camera.finish()
+                    window.clearFlags(FLAG_SECURE)
+                    result.success(null)
+                }
+                "cancel" -> {
+                    lan.cancel((call.arguments as Number).toLong())
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grants: IntArray) {
+        if (code == PairingCamera.PERMISSION) {
+            camera.permission(grants.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        } else {
+            super.onRequestPermissionsResult(code, permissions, grants)
         }
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
-        lan?.setMethodCallHandler(null)
-        lan = null
+        camera.finish()
+        lan.close()
+        channels.forEach { it.setMethodCallHandler(null) }
+        channels.clear()
         super.cleanUpFlutterEngine(flutterEngine)
     }
 }
