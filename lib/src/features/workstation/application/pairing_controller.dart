@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../infrastructure/lan_client.dart';
 import '../infrastructure/pairing_platform.dart';
+import 'availability.dart';
 
 enum PairingStage {
   loading,
@@ -15,18 +16,56 @@ enum PairingStage {
   approval,
   saving,
   activating,
+  connecting,
+  connected,
+  restricted,
+  throttled,
+  unavailable,
+  identityError,
+  unlinking,
   provisional,
   linked,
   review,
   locked,
 }
 
-/// Un vínculo local. Nunca conecta durante el arranque ni reenvía invitaciones.
+/// Un solo flujo de vinculación y conexión. La etapa y las lecturas se
+/// publican juntas. Una credencial guardada nunca acredita disponibilidad.
 final class PairingController extends ChangeNotifier {
-  PairingController(this._platform, this._transport);
+  PairingController(this._platform, CancellableLanTransport transport)
+    : _budget = LanBudget(transport);
 
   final PairingPlatform _platform;
-  final CancellableLanTransport _transport;
+  final LanBudget _budget;
+  Availability? _availability;
+  Availability? get availability => _availability;
+  bool _foreground = true;
+  bool _renewed = false;
+  Timer? _recovery;
+  bool get canReconnect =>
+      _foreground &&
+      !limited &&
+      _deviceId != null &&
+      const {
+        PairingStage.linked,
+        PairingStage.provisional,
+        PairingStage.connected,
+        PairingStage.restricted,
+        PairingStage.unavailable,
+        PairingStage.identityError,
+      }.contains(stage);
+  bool get canUnlink =>
+      stage == PairingStage.locked ||
+      (_deviceId != null &&
+          !canCancel &&
+          !{
+            PairingStage.loading,
+            PairingStage.saving,
+            PairingStage.unlinking,
+          }.contains(stage));
+  bool get _verified =>
+      stage == PairingStage.connected || stage == PairingStage.restricted;
+
   PairingStage _stage = PairingStage.loading;
   PairingStage get stage => _stage;
   String? _message;
@@ -52,11 +91,13 @@ final class PairingController extends ChangeNotifier {
     PairingStage.confirm,
     PairingStage.approval,
     PairingStage.activating,
+    PairingStage.connecting,
   }.contains(_stage);
 
   void _show(PairingStage next, [String? message]) {
     if (_disposed) return;
     _stage = next;
+    if (!_verified) _availability = null;
     _message = message;
     notifyListeners();
   }
@@ -76,6 +117,9 @@ final class PairingController extends ChangeNotifier {
     _clearInvitation();
     _dropAccess();
     _credentialTimer?.cancel();
+    _recovery?.cancel();
+    _availability = null;
+    _budget.limit = 30;
     _station = null;
     _deviceId = null;
     _saved = PairingStage.idle;
@@ -104,8 +148,11 @@ final class PairingController extends ChangeNotifier {
     );
   }
 
-  Future<void> restore() async {
+  Future<void> start() => restore(connect: true);
+
+  Future<void> restore({bool connect = false}) async {
     if (_disposed ||
+        (stage == PairingStage.loading && _epoch != 0) ||
         !{PairingStage.loading, PairingStage.locked}.contains(stage)) {
       return;
     }
@@ -114,7 +161,13 @@ final class PairingController extends ChangeNotifier {
     try {
       final record = await _platform.read();
       if (!_current(id)) return;
-      if (record != null) _remember(record);
+      if (record != null) {
+        _remember(record);
+        if (connect && _foreground && linked && !limited) {
+          await _connect(record, id);
+          return;
+        }
+      }
       _show(_saved);
     } catch (e) {
       if (!_current(id)) return;
@@ -132,7 +185,13 @@ final class PairingController extends ChangeNotifier {
   }
 
   Future<void> scan() async {
-    if (_disposed || stage != PairingStage.idle || limited) return;
+    if (_disposed ||
+        !_foreground ||
+        limited ||
+        _station != null ||
+        !{PairingStage.idle, PairingStage.identityError}.contains(stage)) {
+      return;
+    }
     final id = ++_epoch;
     _show(PairingStage.scanning);
     try {
@@ -156,21 +215,25 @@ final class PairingController extends ChangeNotifier {
     } catch (e) {
       if (!_current(id)) return;
       _clearInvitation();
-      _show(PairingStage.idle, switch (e) {
-        PairingFailure.denied =>
-          'Permiso de cámara denegado. Puedes habilitarlo en Ajustes.',
-        PairingFailure.camera => 'No se pudo abrir la cámara trasera.',
-        LanException(failure: LanFailure.expired) =>
-          'Invitación vencida. Solicita otro QR.',
-        LanException(failure: LanFailure.identity) =>
-          'La CA o su huella no son válidas.',
-        _ => 'El QR no es una invitación válida de CastleArq Core.',
-      });
+      final identity = e is LanException && e.failure == LanFailure.identity;
+      _show(
+        identity ? PairingStage.identityError : PairingStage.idle,
+        switch (e) {
+          PairingFailure.denied =>
+            'Permiso de cámara denegado. Puedes habilitarlo en Ajustes.',
+          PairingFailure.camera => 'No se pudo abrir la cámara trasera.',
+          LanException(failure: LanFailure.expired) =>
+            'Invitación vencida. Solicita otro QR.',
+          LanException(failure: LanFailure.identity) =>
+            'La CA o su huella no son válidas.',
+          _ => 'El QR no es una invitación válida de CastleArq Core.',
+        },
+      );
     }
   }
 
   Future<void> confirm(LanEndpoint checked) async {
-    if (_disposed || stage != PairingStage.confirm) return;
+    if (_disposed || !_foreground || stage != PairingStage.confirm) return;
     final id = ++_epoch;
     final candidate = _candidate!;
     _invitationTimer?.cancel();
@@ -180,7 +243,7 @@ final class PairingController extends ChangeNotifier {
       _show(PairingStage.approval);
       final device = await LanClient(
         invitation.workstation,
-        _transport,
+        _budget,
       ).pair(invitation, _code!);
       if (!_current(id)) return;
       _clearInvitation();
@@ -194,7 +257,9 @@ final class PairingController extends ChangeNotifier {
       await _platform.save(record);
       if (!_current(id)) return;
       _remember(record);
-      await _activate(record, id);
+      if (!_foreground) return _show(_saved);
+      _renewed = false;
+      await _connect(record, id);
     } catch (e) {
       if (!_current(id)) return;
       _clearInvitation();
@@ -206,25 +271,26 @@ final class PairingController extends ChangeNotifier {
     }
   }
 
-  Future<void> reconnect() async {
-    if (_disposed ||
-        limited ||
-        !{PairingStage.provisional, PairingStage.linked}.contains(stage)) {
-      return;
-    }
+  Future<void> reconnect() => _revalidate(renewal: false);
+
+  Future<void> _revalidate({required bool renewal}) async {
+    if (_disposed || !canReconnect) return;
+    _recovery?.cancel();
+    if (!renewal) _renewed = false;
     final id = ++_epoch;
-    _dropAccess();
-    _show(PairingStage.loading);
+    _show(PairingStage.connecting);
     try {
       final record = await _platform.read();
       if (!_current(id)) return;
       if (record == null ||
           record.device.deviceId != _deviceId ||
           record.station.serverId != _station?.serverId ||
+          record.station.endpoint.ip != _station?.endpoint.ip ||
+          record.station.endpoint.port != _station?.endpoint.port ||
           record.registration == Registration.review) {
         return _lock();
       }
-      await _activate(record, id);
+      await _connect(record, id);
     } catch (e) {
       if (!_current(id)) return;
       if (e is LanException && e.failure == LanFailure.expired) {
@@ -234,34 +300,127 @@ final class PairingController extends ChangeNotifier {
     }
   }
 
-  Future<void> _activate(PairingRecord record, int id) async {
-    _show(PairingStage.activating);
-    try {
-      final access = await LanClient(
-        record.station,
-        _transport,
-      ).connect(record.device);
-      if (!_current(id)) return;
-      if (record.registration != Registration.activated) {
-        await _update(record, Registration.activated, id);
-        if (!_current(id) || _stage == PairingStage.locked) return;
-      }
-      _access = access;
-      _accessTimer = Timer(access.expiresAt.difference(DateTime.now()), () {
+  Future<void> _connect(PairingRecord record, int id) async {
+    final client = LanClient(record.station, _budget);
+    var refreshed = false;
+    var provisional = record.registration == Registration.provisional;
+    var authenticating = false;
+    _accessTimer?.cancel();
+    while (_current(id) && _foreground) {
+      try {
+        if (!hasAccess) {
+          _dropAccess();
+          _show(
+            provisional ? PairingStage.activating : PairingStage.connecting,
+          );
+          authenticating = true;
+          final access = await client.connect(record.device);
+          if (!_current(id)) return;
+          authenticating = false;
+          if (provisional) {
+            await _update(record, Registration.activated, id);
+            if (!_current(id) || stage == PairingStage.locked) return;
+            provisional = false;
+            if (!_foreground) return _show(_saved);
+          }
+          _access = access;
+        }
+        final access = _access!;
+        _show(PairingStage.connecting);
+        final check = await Availability.check(
+          client,
+          access,
+          () => _current(id),
+        );
+        if (!_current(id)) return;
+        if (!hasAccess) throw const LanException(LanFailure.expired);
+        _availability = check;
+        _budget.limit = check.capabilities?.requestsPerMinute ?? _budget.limit;
+        _accessTimer = Timer(
+          access.expiresAt.difference(DateTime.now()),
+          _accessExpired,
+        );
+        _show(
+          check.complete ? PairingStage.connected : PairingStage.restricted,
+        );
+        return;
+      } catch (e) {
+        if (!_current(id)) return;
         _dropAccess();
-        if (!_disposed) notifyListeners();
-      });
-      _show(PairingStage.linked);
-    } catch (e) {
-      if (!_current(id)) return;
-      if (e is LanHttpException && e.status == 401) {
-        await _update(record, Registration.review, id);
-        if (_current(id) && stage != PairingStage.locked) _show(_saved);
-      } else if (!record.device.expiresAt.isAfter(DateTime.now())) {
-        await _expire();
-      } else {
-        _networkFailure(e);
+        if (!record.device.expiresAt.isAfter(DateTime.now())) return _expire();
+        final unauthorized = e is LanHttpException && e.status == 401;
+        final expired = e is LanException && e.failure == LanFailure.expired;
+        if (!authenticating && (unauthorized || expired) && !refreshed) {
+          // Solo una renovación tras un GET. Las dos lecturas deben usar
+          // el nuevo acceso, incluso si la primera ya había respondido.
+          refreshed = true;
+          continue;
+        }
+        if (unauthorized) {
+          await _update(record, Registration.review, id);
+          if (_current(id) && stage != PairingStage.locked) _show(_saved);
+        } else {
+          _networkFailure(e);
+        }
+        return;
       }
+    }
+  }
+
+  void _accessExpired() {
+    if (_disposed) return;
+    final renew = stage == PairingStage.connected && !_renewed && _foreground;
+    _dropAccess();
+    if (!_verified) return;
+    _show(_saved, 'El acceso temporal venció. Vuelve a comprobar la conexión.');
+    // A lo sumo una renovación por actividad del usuario, nunca sondeo.
+    if (renew) {
+      _renewed = true;
+      unawaited(_revalidate(renewal: true));
+    }
+  }
+
+  void suspend() {
+    if (_disposed || !_foreground) return;
+    _foreground = false;
+    _recovery?.cancel();
+    if (canCancel) cancel();
+    if (_verified) _show(_saved);
+  }
+
+  Future<void> resume() async {
+    if (_disposed || _foreground) return;
+    _foreground = true;
+    if (stage == PairingStage.linked || stage == PairingStage.unavailable) {
+      await reconnect();
+    }
+  }
+
+  void networkChanged(bool available) {
+    if (_disposed || !_foreground) return;
+    _recovery?.cancel();
+    if (!available) {
+      if (stage == PairingStage.approval) {
+        cancel();
+        return;
+      }
+      if (!_verified &&
+          stage != PairingStage.connecting &&
+          stage != PairingStage.activating) {
+        return;
+      }
+      ++_epoch;
+      _dropAccess();
+      unawaited(_abort());
+      _show(
+        PairingStage.unavailable,
+        'Se perdió la red local. Comprueba el Wi-Fi.',
+      );
+    } else if (stage == PairingStage.unavailable && !limited) {
+      // Una transición de red puede producir varias notificaciones.
+      _recovery = Timer(const Duration(milliseconds: 600), () {
+        if (stage == PairingStage.unavailable) unawaited(reconnect());
+      });
     }
   }
 
@@ -277,9 +436,22 @@ final class PairingController extends ChangeNotifier {
   }
 
   void _networkFailure(Object e, {bool invitationExpired = false}) {
-    if (e is LanHttpException && e.retryAfter != null) {
-      _rateTimer = Timer(e.retryAfter!, () {
-        if (!_disposed) _show(stage);
+    final retry = e is LanHttpException
+        ? e.retryAfter
+        : e is LanException && e.failure == LanFailure.rateLimited
+        ? const Duration(minutes: 1)
+        : null;
+    if (retry != null) {
+      _rateTimer?.cancel();
+      _rateTimer = Timer(retry, () {
+        if (_disposed) return;
+        if (stage == PairingStage.throttled) {
+          _show(_saved, 'Ya puedes reintentar la conexión.');
+        } else if (stage == PairingStage.idle) {
+          _show(stage);
+        } else {
+          notifyListeners();
+        }
       });
     }
     final message = switch (e) {
@@ -287,10 +459,11 @@ final class PairingController extends ChangeNotifier {
         'Invitación rechazada o inválida. Solicita otro QR.',
       LanHttpException(status: 404) =>
         'Invitación no disponible o ya utilizada. Solicita otro QR.',
-      LanHttpException(status: 429) =>
-        'Demasiados intentos. Espera 60 segundos.',
-      LanException(failure: LanFailure.identity) =>
-        'No coincide la identidad de la workstation. Operación detenida.',
+      LanHttpException(status: 429) ||
+      LanException(
+        failure: LanFailure.rateLimited,
+      ) => 'Demasiados intentos. Espera 60 segundos.',
+      LanException(failure: LanFailure.identity) => 'No se pudo verificar la identidad TLS. Comprueba la huella y los relojes. Si cambió la CA, desvincula y verifica un nuevo QR.',
       LanException(failure: LanFailure.expired) when _station == null =>
         'Invitación vencida. Solicita otro QR.',
       _ when invitationExpired => 'Invitación vencida. Solicita otro QR.',
@@ -298,12 +471,22 @@ final class PairingController extends ChangeNotifier {
         'No se confirmó el alta. Revisa la red y solicita otra invitación.',
       _ => 'No se confirmó la conexión. Se conserva la credencial. Revisa la red antes de reintentar.',
     };
-    _show(_saved, message);
+    final identity = e is LanException && e.failure == LanFailure.identity;
+    _show(
+      identity
+          ? PairingStage.identityError
+          : retry != null && _station != null
+          ? PairingStage.throttled
+          : _station != null
+          ? PairingStage.unavailable
+          : _saved,
+      message,
+    );
   }
 
   Future<void> _abort() async {
     try {
-      await _transport.cancel();
+      await _budget.transport.cancel();
     } catch (_) {
       // El resultado ya está invalidado y el socket tiene un plazo absoluto.
     }
@@ -312,6 +495,7 @@ final class PairingController extends ChangeNotifier {
   void cancel() {
     if (!canCancel || _disposed) return;
     ++_epoch;
+    _dropAccess();
     _clearInvitation();
     unawaited(_abort());
     _show(_saved, 'Operación cancelada.');
@@ -325,22 +509,14 @@ final class PairingController extends ChangeNotifier {
 
   /// La baja se confirma en la consola del propietario. Un 401 no la acredita.
   Future<void> unlink() async {
-    if (_disposed ||
-        !{
-          PairingStage.review,
-          PairingStage.locked,
-          PairingStage.provisional,
-          PairingStage.linked,
-        }.contains(stage)) {
-      return;
-    }
+    if (_disposed || !canUnlink) return;
     await _erase('Credencial eliminada de este teléfono.');
   }
 
   Future<void> _erase(String message) async {
     final id = ++_epoch;
     _forgetMemory();
-    _show(PairingStage.saving);
+    _show(PairingStage.unlinking);
     try {
       await _platform.delete();
       if (_current(id)) _show(PairingStage.idle, message);

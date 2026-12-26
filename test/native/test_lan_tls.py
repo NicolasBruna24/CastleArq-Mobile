@@ -1,7 +1,6 @@
 """Pruebas JSSE con certificados efímeros y un servidor TLS solo en loopback."""
 import hashlib
 import ipaddress
-import os
 import socket
 import ssl
 import subprocess
@@ -110,11 +109,7 @@ def run_case(work, ca_key, case, expected, ca=None):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
-        # RequiresApi se resuelve con las anotaciones ya usadas por el APK.
-        cache = Path(os.getenv("GRADLE_USER_HOME", Path.home() / ".gradle")) / "caches/modules-2/files-2.1"
-        jars = [max((cache / name).glob("*/*/*.jar")) for name in (
-            "androidx.annotation/annotation-jvm", "org.jetbrains.kotlin/kotlin-stdlib")]
-        subprocess.run(["javac", "--release", "17", "-cp", os.pathsep.join(map(str, jars)),
+        subprocess.run(["javac", "--release", "17",
                         "-d", folder, str(SOURCE),
                         str(Path(__file__).with_name("LanTlsProbe.java"))], check=True)
         ca_key = key()

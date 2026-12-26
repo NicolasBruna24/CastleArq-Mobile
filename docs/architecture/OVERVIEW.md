@@ -1,4 +1,4 @@
-# Arquitectura — CastleArq Mobile (M0 + M1)
+# Arquitectura — CastleArq Mobile (hasta M2-03)
 
 > Estado: M0 cerrada el 2026-12-22 y M1 cerrada el 2026-12-24.
 > El detalle de la experiencia de chat está en
@@ -15,7 +15,7 @@
   dominio y datos solo cuando una feature lo necesite de verdad.
 - Dependencias mínimas: nada se añade hasta que una fase lo requiera.
 
-## Estructura actual (M0 + M1)
+## Estructura actual (hasta M2-03)
 
 ```text
 lib/
@@ -32,8 +32,11 @@ lib/
   src/features/settings/
     application/                      ThemeController (sistema/claro/oscuro, en memoria)
     presentation/                     AppearanceScreen
-test/                                 39 pruebas (unitarias, widget, responsive)
-android/                             Generado con `flutter create` (Flutter 3.50.3)
+  src/features/workstation/
+    application/                      PairingController y comprobación de permisos
+    infrastructure/                   Transporte, contratos y almacenamiento
+test/                                 Pruebas Flutter y JVM
+android/                              API 29+, canales nativos, TLS, cámara y Keystore
 ```
 
 ## Decisiones adoptadas en M1
@@ -52,23 +55,25 @@ android/                             Generado con `flutter create` (Flutter 3.50
 | Gestión de estado | Riverpod | Si `ChangeNotifier` deja de ser suficiente |
 | Navegación | GoRouter | Si la navegación lo requiere |
 | Persistencia | SQLite / Drift | M4 (historial de conversaciones) |
-| Credenciales seguras | Almacenamiento seguro del SO | M6 (pareado de dispositivos) |
-| Red | HTTP + SSE (streaming) | M2–M3 |
+| Streaming | Pendiente de contrato | M3 |
 
-Estas son candidatas, no dependencias. La única dependencia directa es
+La única dependencia Dart directa fuera del SDK es
 `material_ui: ^1.14.0` (resuelta a 1.14.0), añadida en M0 porque en
 Flutter 3.50.3 `package:flutter/material.dart` está deprecado en el
 SDK y la plantilla oficial usa `material_ui`.
 
-## Estado de conexión
+## Estado de conexión en M2-03
 
-`WorkstationStatus` solo conoce `disconnected`. La pantalla muestra
-"Workstation: Desconectado", el mensaje de que no existe workstation
-vinculada y un botón deshabilitado de "Conectar una workstation" marcado
-como funcionalidad pendiente. No hay servicios de red ni credenciales.
+La pantalla principal conserva un `PairingController` durante la sesión.
+El banner de chat y la vista Workstation representan la misma etapa.
+La vinculación persistida permite iniciar una comprobación. La app solo
+muestra conexión completa tras verificar el estado y las capacidades
+con un mismo acceso de Core. Un 403 deja visibles los permisos efectivos.
 
-## Futuras fases
+El canal Android avisa de cambios de red en primer plano. Cada intercambio
+verifica TLS e identidad de forma independiente. El dispositivo conserva
+una credencial cifrada y guarda el acceso temporal solo en memoria. El
+chat sigue usando `MockInferenceProvider` y no consulta esta credencial.
 
-El orden y el alcance de cada fase están en `docs/roadmap/ROADMAP.md`
-y en la versión pública `docs/PUBLIC-ROADMAP.md`. Ninguna fase
-posterior a M1 está implementada.
+Ver [M2-01](../reports/M2-01.md), [M2-02](../reports/M2-02.md) y
+[M2-03](../reports/M2-03.md). La validación física de M2 sigue pendiente.

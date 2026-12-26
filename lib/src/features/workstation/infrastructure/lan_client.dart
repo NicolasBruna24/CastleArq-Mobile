@@ -25,6 +25,7 @@ enum LanFailure {
   protocol,
   tooLarge,
   busy,
+  rateLimited,
 }
 
 final class LanException implements Exception {

@@ -1,7 +1,7 @@
 # CastleArq Mobile
 
-> **Experimental / pre-alpha.** M0 y M1 están cerradas; ninguna fase
-> posterior está implementada todavía.
+> **Experimental / pre-alpha.** M0 y M1 están cerradas. La conectividad
+> local está en desarrollo hasta [M2-03](docs/reports/M2-03.md).
 
 CastleArq Mobile es el cliente móvil del ecosistema CastleArq. Su
 objetivo es permitir que el usuario acceda desde el teléfono a la
@@ -9,9 +9,9 @@ infraestructura personal de IA que reside en su workstation, sin
 ejecutar inferencia en el dispositivo.
 
 El ecosistema es Intel-first, pero esta aplicación **no** requiere
-hardware Intel y **no** ejecuta actualmente inferencias reales. Hoy
-es una experiencia de demostración local: respuestas simuladas, sin
-red, sin modelos y sin persistencia.
+hardware Intel y **no** ejecuta actualmente inferencias reales. El chat
+simula las respuestas localmente. El uso de red se limita a vincular y
+comprobar una workstation en la LAN privada.
 
 **Estado:** experimental / pre-alpha. El repositorio se está
 preparando para su primera publicación como proyecto experimental de
@@ -20,7 +20,7 @@ enlaces públicos a él.
 
 ## Capturas
 
-Capturas reales del dispositivo físico validado (Xiaomi
+Capturas de M1 en el dispositivo físico validado (Xiaomi
 23090RA98G, Android 16 / API 36). Todas las respuestas de chat
 que se muestran son **demostraciones locales simuladas**, no
 salida de un modelo.
@@ -61,14 +61,15 @@ salida de un modelo.
   local claramente identificado: respuestas simuladas en español,
   indicador de espera, banner de error con reintento (solo pruebas
   automatizadas, ver arriba).
-- Banner de conexión que muestra la workstation desconectada
-  (`WorkstationStatus`), con acción de conexión deshabilitada.
+- Vinculación por QR con Core LAN v1 sobre TLS 1.3, credencial protegida
+  con Android Keystore y consultas autenticadas de estado y permisos.
+  Toca el banner de workstation para verificar el acceso u olvidar el vínculo local.
 - Pantalla secundaria de Workstation y pantalla de Apariencia.
 - Temas de apariencia: Sistema / Claro / Oscuro, solo **en memoria**
   (al reiniciar la app vuelve a Sistema).
 - Diseño responsive validado a 320×568 y 412×915, incluido escalado
   de texto hasta 2.0 en pruebas automatizadas.
-- Sin red, sin autenticación, sin persistencia, sin modelos reales.
+- Las conversaciones se mantienen en memoria. El chat no envía mensajes a Core.
 
 ## Funcionalidades planificadas (no implementadas)
 
@@ -76,7 +77,7 @@ Las fases futuras son provisionales y requieren autorización expresa
 antes de iniciarse. Ver `docs/PUBLIC-ROADMAP.md` y
 `docs/roadmap/ROADMAP.md`:
 
-- M2 — Conectividad local con la workstation
+- M2-04 — Validación física de la conectividad local
 - M3 — Streaming y cancelación
 - M4 — Persistencia de conversaciones
 - M5 — Integración con CastleArq Core
@@ -99,17 +100,20 @@ lib/
   src/features/chat/                   Dominio, controlador, proveedor simulado, UI
   src/features/home/                   Pantalla Workstation y estado
   src/features/settings/               Controlador de tema y pantalla de apariencia
-test/                                   39 pruebas (unitarias, widget, responsive)
+  src/features/workstation/            Vinculación, conexión y permisos LAN
+test/                                  Pruebas de Flutter y JVM local
 ```
 
 Cliente delgado: la inferencia pertenece a la workstation, nunca al
-teléfono. El estado es solo en memoria; el proveedor de inferencia se
+teléfono. El estado del chat vive en memoria. El proveedor de inferencia se
 inyecta, de modo que un proveedor real futuro podrá sustituir al
 simulado sin tocar el dominio ni la presentación. Detalles:
 `docs/architecture/OVERVIEW.md` y
 `docs/architecture/M1-CHAT-ARCHITECTURE.md`.
 
 ## Requisitos y compilación
+
+- Android 10 (API 29) o posterior. El QR requiere cámara trasera.
 
 - Flutter `>=3.50.3` (Dart `^3.14.3`), Android SDK con
   `platform-tools`, JDK 17.
@@ -129,8 +133,7 @@ APK debug). Detalles completos: `docs/BUILDING.md`.
 
 - Solo demostración: las respuestas son textos simulados fijos, no
   salida de un modelo.
-- Sin conexión con workstation, sin red, sin persistencia, sin
-  autenticación.
+- Una vinculación local a la vez. Está pendiente validar físicamente el APK de M2.
 - Los temas no se guardan entre reinicios.
 - Solo Android está presente en este repositorio; no se afirma
   compatibilidad con otras plataformas.

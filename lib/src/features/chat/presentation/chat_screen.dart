@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:castlearq_mobile/src/features/chat/application/chat_controller.dart';
 import 'package:castlearq_mobile/src/features/chat/domain/inference_provider.dart';
 import 'package:castlearq_mobile/src/features/chat/infrastructure/mock_inference_provider.dart';
@@ -8,7 +10,6 @@ import 'package:castlearq_mobile/src/features/chat/presentation/widgets/error_ba
 import 'package:castlearq_mobile/src/features/chat/presentation/widgets/message_bubble.dart';
 import 'package:castlearq_mobile/src/features/chat/presentation/widgets/typing_indicator.dart';
 import 'package:castlearq_mobile/src/features/home/home_screen.dart';
-import 'package:castlearq_mobile/src/features/home/workstation_status.dart';
 import 'package:castlearq_mobile/src/features/settings/application/theme_controller.dart';
 import 'package:castlearq_mobile/src/features/workstation/application/pairing_controller.dart';
 import 'package:castlearq_mobile/src/features/workstation/infrastructure/android_lan_transport.dart';
@@ -21,19 +22,20 @@ class ChatScreen extends StatefulWidget {
   const ChatScreen({
     super.key,
     this.provider,
-    this.status = WorkstationStatus.disconnected,
+    this.createPairing,
     required this.themeController,
   });
 
   final InferenceProvider? provider;
-  final WorkstationStatus status;
+  final PairingController Function()? createPairing;
   final ThemeController themeController;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
+  StreamSubscription<bool>? _network;
   late final ChatController _controller;
   late final PairingController _pairing;
   final ScrollController _scrollController = ScrollController();
@@ -41,18 +43,48 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
-    _pairing = PairingController(
-      AndroidPairingPlatform(),
-      AndroidLanTransport(),
-    )..restore();
+    WidgetsBinding.instance.addObserver(this);
+    _pairing =
+        widget.createPairing?.call() ??
+        PairingController(AndroidPairingPlatform(), AndroidLanTransport());
+    unawaited(_pairing.start());
+    _watchNetwork();
     _controller = ChatController(
       provider: widget.provider ?? MockInferenceProvider(),
     );
     _controller.addListener(_scrollToBottom);
   }
 
+  void _watchNetwork() {
+    _network ??= AndroidLanTransport.networkChanges.listen(
+      _pairing.networkChanged,
+      // La comprobación HTTPS manual sigue disponible si falla el observador.
+      onError: (Object _) {},
+    );
+  }
+
+  void _stopWatching() {
+    unawaited(_network?.cancel());
+    _network = null;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _watchNetwork();
+      unawaited(_pairing.resume());
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _stopWatching();
+      _pairing.suspend();
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopWatching();
     _pairing.dispose();
     _controller.removeListener(_scrollToBottom);
     _controller.dispose();
@@ -129,12 +161,8 @@ class _ChatScreenState extends State<ChatScreen> {
                     child: ListenableBuilder(
                       listenable: _pairing,
                       builder: (_, _) => ConnectionBanner(
-                        status: _pairing.linked
-                            ? WorkstationStatus.linked
-                            : _pairing.deviceId != null ||
-                                  _pairing.stage == PairingStage.locked
-                            ? WorkstationStatus.pending
-                            : widget.status,
+                        stage: _pairing.stage,
+                        onOpen: () => _openWorkstation(context),
                         isDemonstrationMode: isDemonstrationMode,
                       ),
                     ),

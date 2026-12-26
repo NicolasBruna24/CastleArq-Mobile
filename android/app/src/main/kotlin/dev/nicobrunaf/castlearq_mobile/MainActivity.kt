@@ -2,10 +2,10 @@ package dev.nicobrunaf.castlearq_mobile
 
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
-import android.os.Build
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
 
@@ -13,6 +13,8 @@ class MainActivity : FlutterActivity() {
     private val channels = mutableListOf<MethodChannel>()
     private val camera = PairingCamera(this)
     private lateinit var lan: LanChannel
+    private lateinit var networks: LanNetwork
+    private lateinit var events: EventChannel
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -23,7 +25,11 @@ class MainActivity : FlutterActivity() {
                 StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue()
             ).also { it.setMethodCallHandler(handler) }
         }
-        lan = LanChannel(getSystemService(ConnectivityManager::class.java))
+        val manager = getSystemService(ConnectivityManager::class.java)
+        lan = LanChannel(manager)
+        networks = LanNetwork(manager)
+        events = EventChannel(messenger, "dev.nicobrunaf.castlearq_mobile/network")
+        events.setStreamHandler(networks)
         background("lan", lan)
         background("credentials", CredentialChannel(applicationContext))
         // La cancelación no puede esperar en la cola que atiende el socket.
@@ -32,12 +38,8 @@ class MainActivity : FlutterActivity() {
         controls.setMethodCallHandler { call, result ->
             when (call.method) {
                 "scan" -> {
-                    if (Build.VERSION.SDK_INT < 29) {
-                        result.error("unsupported", null, null)
-                    } else {
-                        window.addFlags(FLAG_SECURE)
-                        camera.scan(result)
-                    }
+                    window.addFlags(FLAG_SECURE)
+                    camera.scan(result)
                 }
                 "leave" -> {
                     camera.finish()
@@ -62,6 +64,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        networks.onCancel(null)
+        events.setStreamHandler(null)
         camera.finish()
         lan.close()
         channels.forEach { it.setMethodCallHandler(null) }

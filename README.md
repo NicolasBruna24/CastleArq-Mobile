@@ -1,16 +1,16 @@
 # CastleArq Mobile
 
-> **Experimental / pre-alpha.** M0 and M1 are closed; no later phase is
-> implemented yet.
+> **Experimental / pre-alpha.** M0 and M1 are closed. Local workstation
+> connectivity is in progress through [M2-03](docs/reports/M2-03.md).
 
 CastleArq Mobile is the mobile client of the CastleArq ecosystem. Its
 goal is to let a user reach personal AI infrastructure that runs on
 their own workstation, rather than executing inference on the phone.
 
 The ecosystem is Intel-first, but this app does **not** require Intel
-hardware, and it does **not** currently run real inference. Today it
-is a local demonstration experience: simulated replies, no network,
-no models, no persistence.
+hardware, and it does **not** currently run real inference. The chat
+simulates replies locally. Network traffic is limited to pairing and
+checking a workstation on a private LAN.
 
 **Status:** experimental / pre-alpha. The repository is being prepared
 for its first public release as an open-source experimental project.
@@ -19,7 +19,7 @@ here.
 
 ## Screenshots
 
-Real captures from the validated physical device (Xiaomi
+M1 screenshots from the validated physical device (Xiaomi
 23090RA98G, Android 16 / API 36). All chat replies shown are
 **simulated local demonstrations**, not model output.
 
@@ -58,14 +58,15 @@ Real captures from the validated physical device (Xiaomi
 - Chat screen as the home experience, in a clearly labelled local
   demonstration mode: simulated Spanish replies, typing indicator,
   error banner with retry (automated tests only, see above).
-- Connection banner showing the workstation as disconnected
-  (`WorkstationStatus`), with a disabled "connect" action.
+- QR pairing with Core LAN v1 over TLS 1.3, a device credential protected
+  by Android Keystore, and authenticated status and permission checks.
+  Tap the workstation banner to check access or forget the local link.
 - Secondary Workstation screen and Appearance screen.
 - Appearance themes: System / Light / Dark, kept **in memory only**
   (resetting the app returns to System).
 - Responsive layouts validated at 320×568 and 412×915, including
   text scaling up to 2.0 in automated tests.
-- No network, no authentication, no persistence, no real models.
+- Conversations stay in memory. Chat messages never go to Core.
 
 ## What is planned (not implemented)
 
@@ -73,7 +74,7 @@ Future phases are provisional and require explicit authorisation
 before starting. See `docs/PUBLIC-ROADMAP.md` and
 `docs/roadmap/ROADMAP.md`:
 
-- M2 — Local workstation connectivity
+- M2-04 — Physical validation of local workstation connectivity
 - M3 — Streaming & cancellation
 - M4 — Conversation persistence
 - M5 — CastleArq Core integration
@@ -96,16 +97,19 @@ lib/
   src/features/chat/                   Domain, controller, mock provider, UI
   src/features/home/                   Workstation screen + status
   src/features/settings/               Theme controller + appearance screen
-test/                                   39 tests (unit, widget, responsive)
+  src/features/workstation/            Pairing, LAN connection and access checks
+test/                                  Flutter and host JVM tests
 ```
 
 Thin client: inference belongs on the workstation, never on the
-phone. State is in-memory only; the inference provider is injected,
+phone. Chat state stays in memory. The inference provider is injected,
 so a future real provider can replace the mock without touching the
 domain or presentation. Details: `docs/architecture/OVERVIEW.md`
 and `docs/architecture/M1-CHAT-ARCHITECTURE.md`.
 
 ## Requirements and build
+
+- Android 10 (API 29) or newer. QR pairing uses the rear camera.
 
 - Flutter `>=3.50.3` (Dart `^3.14.3`), Android SDK with
   `platform-tools`, JDK 17.
@@ -125,8 +129,7 @@ debug APK). Full details: `docs/BUILDING.md`.
 
 - Demonstration only: replies are fixed simulated texts, not model
   output.
-- No workstation connection, no network, no persistence, no
-  authentication.
+- One local link at a time. Physical validation of the M2 APK is pending.
 - Themes are not saved across restarts.
 - Only Android is present in this repository; other platforms are
   not claimed.

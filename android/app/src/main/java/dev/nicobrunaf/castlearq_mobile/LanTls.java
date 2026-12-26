@@ -90,7 +90,6 @@ final class LanTls {
         return context;
     }
 
-    @androidx.annotation.RequiresApi(29)
     private static void verifyPeer(SSLSocket socket, String ip, X509Certificate ca)
             throws GeneralSecurityException, IOException {
         socket.setEnabledProtocols(new String[]{TLS});
@@ -132,7 +131,6 @@ final class LanTls {
     }
 
     /** Recibe un TCP conectado. El plazo absoluto cubre también escritura y goteo. */
-    @androidx.annotation.RequiresApi(29)
     static byte[] exchange(Socket raw, String ip, int port, byte[] der, String pin,
                            byte[] request, long expiresAt, int timeoutMs)
             throws GeneralSecurityException, IOException {

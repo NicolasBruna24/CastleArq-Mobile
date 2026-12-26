@@ -1,8 +1,6 @@
 package dev.nicobrunaf.castlearq_mobile
 
 import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
-import android.os.Build
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.IOException
@@ -33,7 +31,6 @@ internal class LanChannel(private val connectivity: ConnectivityManager?) :
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         if (call.method != "exchange") return result.notImplemented()
-        if (Build.VERSION.SDK_INT < 29) return result.error("unsupported", null, null)
         val error = try {
             val response = exchange(call)
             return result.success(response)
@@ -57,7 +54,6 @@ internal class LanChannel(private val connectivity: ConnectivityManager?) :
         result.error(error, null, null)
     }
 
-    @androidx.annotation.RequiresApi(29)
     private fun exchange(call: MethodCall): ByteArray {
         val ip = requireNotNull(call.argument<String>("ip"))
         val port = requireNotNull(call.argument<Int>("port"))
@@ -75,9 +71,7 @@ internal class LanChannel(private val connectivity: ConnectivityManager?) :
 
         val network = connectivity?.activeNetwork ?: throw IOException()
         val caps = connectivity.getNetworkCapabilities(network) ?: throw IOException()
-        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
-            !(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-              caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) throw IOException()
+        if (!caps.isLan()) throw IOException()
         val links = connectivity.getLinkProperties(network)?.linkAddresses ?: throw IOException()
         val source = links.firstOrNull { sameSubnet(it.address, target, it.prefixLength) }
             ?: throw IOException()

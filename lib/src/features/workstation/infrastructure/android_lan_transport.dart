@@ -1,8 +1,16 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 
 import 'lan_client.dart';
 
 final class AndroidLanTransport implements CancellableLanTransport {
+  static Stream<bool> get networkChanges {
+    if (!Platform.isAndroid) return const Stream.empty();
+    const events = EventChannel('dev.nicobrunaf.castlearq_mobile/network');
+    return events.receiveBroadcastStream().cast<bool>();
+  }
+
   static int _nextId = DateTime.now().microsecondsSinceEpoch;
   int? _active;
 

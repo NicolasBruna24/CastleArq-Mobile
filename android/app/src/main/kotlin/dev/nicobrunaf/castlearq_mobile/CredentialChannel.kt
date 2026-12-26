@@ -2,7 +2,6 @@ package dev.nicobrunaf.castlearq_mobile
 
 import android.app.KeyguardManager
 import android.content.Context
-import android.os.Build
 import android.os.UserManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -20,7 +19,6 @@ internal class CredentialChannel(private val context: Context) : MethodChannel.M
     private val provider = "AndroidKeyStore"
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        if (Build.VERSION.SDK_INT < 29) return result.error("unsupported", null, null)
         if (call.method == "verifyRoot") {
             try {
                 LanTls.root(call.argument<ByteArray>("caDer"), call.argument<String>("serverId"))

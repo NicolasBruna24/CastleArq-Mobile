@@ -1,5 +1,8 @@
 import 'package:castlearq_mobile/src/features/workstation/application/pairing_controller.dart';
+import 'package:castlearq_mobile/src/features/workstation/application/availability.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'workstation_status.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.pairing});
@@ -25,7 +28,7 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (context) => AlertDialog(
         title: Text(
           review
-              ? '¿Confirmaste la baja en Core?'
+              ? '¿Olvidar la credencial local?'
               : '¿Olvidar esta workstation?',
         ),
         content: const Text(
@@ -38,7 +41,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: Text(review ? 'Baja confirmada. Borrar' : 'Desvincular'),
+            child: Text('Desvincular'),
           ),
         ],
       ),
@@ -55,147 +58,208 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Scaffold(
         appBar: AppBar(title: const Text('Workstation')),
         body: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 480),
-                child: ListenableBuilder(
-                  listenable: pairing,
-                  builder: (context, _) {
-                    final theme = Theme.of(context);
-                    final endpoint = pairing.endpoint;
-                    final stage = pairing.stage;
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 16,
-                      children: [
-                        Text(switch (stage) {
-                          PairingStage.idle || PairingStage.unsupported =>
-                            'Workstation: Desconectado',
-                          PairingStage.loading => 'Verificando credencial…',
-                          PairingStage.scanning => 'Leyendo invitación…',
-                          PairingStage.confirm => 'Verifica la workstation',
-                          PairingStage.approval => 'Esperando aprobación',
-                          PairingStage.saving => 'Actualizando credencial…',
-                          PairingStage.activating => 'Activando acceso…',
-                          PairingStage.linked => 'Workstation vinculada',
-                          PairingStage.provisional =>
-                            'Activación sin confirmar',
-                          PairingStage.review => 'Revisa la vinculación',
-                          PairingStage.locked => 'Almacenamiento no disponible',
-                        }, style: theme.textTheme.titleLarge),
-                        if (pairing.message case final message?)
-                          Text(message, style: theme.textTheme.bodyLarge),
-                        if (stage == PairingStage.confirm)
-                          const Text(
-                            'Compara la IP, el puerto y los 64 caracteres de la huella con la consola de Core. Si algún dato difiere, cancela.',
-                          ),
-                        if (endpoint != null) ...[
-                          Text(
-                            '${endpoint.ip}:${endpoint.port}',
-                            style: theme.textTheme.titleMedium,
-                          ),
-                          Text(
-                            'SHA-256\n${endpoint.serverId}',
-                            style: const TextStyle(fontFamily: 'monospace'),
-                          ),
-                        ],
-                        if (pairing.deviceId case final id?)
-                          Text('Dispositivo\n$id'),
-                        if (stage == PairingStage.idle ||
-                            stage == PairingStage.unsupported) ...[
-                          if (stage == PairingStage.idle)
-                            const Text(
-                              'En la consola de Core, genera una invitación con INVITE. Escanea el QR antes de que expire.',
-                            ),
-                          FilledButton.icon(
-                            icon: const Icon(Icons.qr_code_scanner),
-                            label: const Text('Conectar una workstation'),
-                            onPressed:
-                                stage == PairingStage.idle && !pairing.limited
-                                ? pairing.scan
-                                : null,
-                          ),
-                        ],
-                        if (stage == PairingStage.confirm && endpoint != null)
-                          FilledButton(
-                            onPressed: () => pairing.confirm(endpoint),
-                            child: const Text(
-                              'Verifiqué la IP, el puerto y la huella',
-                            ),
-                          ),
-                        if (pairing.comparisonCode case final code?) ...[
-                          Text(
-                            code,
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.headlineMedium,
-                          ),
-                          const Text(
-                            'El propietario debe comparar este código y la huella completa antes de aprobar en Core. Si no coinciden, cancela.',
-                          ),
-                        ],
-                        if (stage == PairingStage.provisional)
-                          const Text(
-                            'Reintenta con la misma credencial. La primera activación dispone de 60 segundos desde el alta.',
-                          ),
-                        if (stage == PairingStage.review)
-                          const Text(
-                            'Core rechazó la credencial. Un 401 no confirma la revocación. Consulta al propietario antes de confirmar la baja.',
-                          ),
-                        if (stage == PairingStage.linked)
-                          Text(
-                            pairing.hasAccess
-                                ? 'Acceso temporal activo. El chat sigue en modo demostración.'
-                                : 'La credencial se conserva en este teléfono. Puedes solicitar un nuevo acceso temporal.',
-                          ),
-                        if (stage == PairingStage.locked)
-                          FilledButton(
-                            onPressed: pairing.restore,
-                            child: const Text('Volver a verificar'),
-                          ),
-                        if (stage == PairingStage.provisional ||
-                            (stage == PairingStage.linked &&
-                                !pairing.hasAccess))
-                          FilledButton(
-                            onPressed: pairing.limited
-                                ? null
-                                : pairing.reconnect,
-                            child: Text(
-                              stage == PairingStage.linked
-                                  ? 'Obtener acceso'
-                                  : 'Reintentar activación',
-                            ),
-                          ),
-                        if ({
-                          PairingStage.linked,
-                          PairingStage.provisional,
-                          PairingStage.review,
-                          PairingStage.locked,
-                        }.contains(stage))
-                          OutlinedButton(
-                            onPressed: _unlink,
-                            child: Text(
-                              stage == PairingStage.review
-                                  ? 'Confirmar baja en Core'
-                                  : 'Desvincular',
-                            ),
-                          ),
-                        if (pairing.canCancel)
-                          OutlinedButton(
-                            onPressed: pairing.cancel,
-                            child: const Text('Cancelar'),
-                          ),
-                      ],
-                    );
-                  },
+          child: ListenableBuilder(
+            listenable: pairing,
+            builder: (context, _) => SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 520),
+                  child: _content(context),
                 ),
               ),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _content(BuildContext context) {
+    final theme = Theme.of(context);
+    final stage = pairing.stage;
+    final endpoint = pairing.endpoint;
+    final idle =
+        stage == PairingStage.idle || stage == PairingStage.unsupported;
+    final checking = stage == PairingStage.confirm;
+    final scan =
+        idle || (stage == PairingStage.identityError && endpoint == null);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 16,
+      children: [
+        Semantics(
+          liveRegion: true,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              color: theme.colorScheme.surfaceContainerHighest,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 8,
+                children: [
+                  Row(
+                    children: [
+                      Icon(stage.icon, color: stage.color(theme.colorScheme)),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          idle ? 'Workstation: Desconectado' : stage.label,
+                          style: theme.textTheme.titleLarge,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (endpoint != null)
+                    Text(
+                      '${endpoint.ip}:${endpoint.port}',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                  Text(pairing.message ?? stage.description),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (scan) ...[
+          if (stage != PairingStage.unsupported)
+            const Text(
+              'En la consola de Core, genera una invitación con INVITE. Escanea el QR antes de que expire.',
+            ),
+          FilledButton.icon(
+            icon: const Icon(Icons.qr_code_scanner),
+            label: const Text('Conectar una workstation'),
+            onPressed: stage == PairingStage.unsupported || pairing.limited
+                ? null
+                : pairing.scan,
+          ),
+        ],
+        if (pairing.comparisonCode case final code?) ...[
+          Semantics(
+            label: 'Código de comparación',
+            child: Text(
+              code,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.headlineMedium,
+            ),
+          ),
+          const Text(
+            'El propietario debe comparar este código y la huella completa antes de aprobar en Core. Si no coinciden, cancela.',
+          ),
+        ],
+        if (pairing.availability case final check?) _Permissions(check),
+        if (pairing.canCancel && !checking)
+          OutlinedButton(
+            onPressed: pairing.cancel,
+            child: const Text('Cancelar'),
+          ),
+        if (pairing.canReconnect ||
+            (pairing.limited && pairing.deviceId != null))
+          FilledButton.icon(
+            icon: const Icon(Icons.refresh),
+            onPressed: pairing.canReconnect ? pairing.reconnect : null,
+            label: Text(switch (stage) {
+              PairingStage.provisional => 'Reintentar activación',
+              PairingStage.connected ||
+              PairingStage.restricted => 'Actualizar estado',
+              _ => 'Reintentar conexión',
+            }),
+          ),
+        if (stage == PairingStage.locked)
+          FilledButton(
+            onPressed: pairing.restore,
+            child: const Text('Volver a verificar'),
+          ),
+        if (endpoint != null) ...[
+          if (checking)
+            const Text(
+              'Verifica la IP, el puerto y los 64 caracteres de la huella. Si algún dato difiere, cancela.',
+            ),
+          Text('Huella SHA-256', style: theme.textTheme.titleSmall),
+          Text(
+            endpoint.serverId,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontFamily: 'monospace',
+            ),
+          ),
+          if (pairing.deviceId case final id?) Text('Dispositivo\n$id'),
+          if (checking) ...[
+            FilledButton(
+              onPressed: () => pairing.confirm(endpoint),
+              child: const Text('Verifiqué la IP, el puerto y la huella'),
+            ),
+            OutlinedButton(
+              onPressed: pairing.cancel,
+              child: const Text('Cancelar'),
+            ),
+          ],
+        ],
+        if (pairing.canUnlink) ...[
+          const Divider(),
+          OutlinedButton.icon(
+            onPressed: _unlink,
+            icon: const Icon(Icons.link_off),
+            label: const Text('Desvincular'),
+          ),
+          const Text(
+            'Solo se elimina el vínculo de este teléfono. El propietario gestiona la revocación en Core.',
+          ),
+        ],
+        Text(
+          'Modo demostración local. El chat genera respuestas simuladas y no envía mensajes a Core.',
+          style: theme.textTheme.bodySmall,
+        ),
+      ],
+    );
+  }
+}
+
+class _Permissions extends StatelessWidget {
+  const _Permissions(this.check);
+  final Availability check;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final capabilities = check.capabilities;
+    final time = MaterialLocalizations.of(context).formatTimeOfDay(
+      TimeOfDay.fromDateTime(check.checkedAt),
+      alwaysUse24HourFormat: true,
+    );
+    Widget permission(String name, bool granted) => Row(
+      children: [
+        Icon(
+          granted ? Icons.check_circle_outline : Icons.lock_outline,
+          color: granted
+              ? theme.colorScheme.primary
+              : theme.colorScheme.onSurfaceVariant,
+          size: 20,
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text('$name · ${granted ? "Autorizado" : "Sin permiso"}'),
+        ),
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 12,
+      children: [
+        Text(
+          'Acceso verificado a las $time',
+          style: theme.textTheme.titleMedium,
+        ),
+        permission('Estado (status.read)', check.statusAllowed),
+        permission('Capacidades (capabilities.read)', capabilities != null),
+        if (capabilities != null)
+          Text(
+            'Límite de ${capabilities.requestsPerMinute} solicitudes por minuto y ${capabilities.inFlight} simultáneas.',
+            style: theme.textTheme.bodySmall,
+          ),
+      ],
     );
   }
 }

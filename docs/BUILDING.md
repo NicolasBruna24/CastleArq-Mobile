@@ -7,6 +7,7 @@
 | Flutter (stable channel) | `>=3.50.3` (verified: 3.50.3) |
 | Dart | `^3.14.3` (verified: 3.14.3) |
 | JDK | 17 |
+| Device | Android 10 (API 29) or newer for platform TLS 1.3 and ALPN |
 | Android SDK | with `platform-tools` (ADB); `ANDROID_HOME` / `ANDROID_SDK_ROOT` set |
 
 Only Android is supported by this repository. The app builds a debug
@@ -50,7 +51,12 @@ Direct dependencies (`pubspec.yaml`):
   deprecated in Flutter 3.50.3 (see `docs/architecture/OVERVIEW.md`).
 - Dev: `flutter_test` (SDK), `flutter_lints: ^5.0.0`.
 
-No other packages are used. `pubspec.lock` is committed.
+`pubspec.lock` is committed. The Android app uses CameraX and ZXing Core
+for local QR scanning. See [M2-02](reports/M2-02.md) for the dependency
+inventory. After building the APK, run the optional host tests with
+`bash test/native/test_pairing.sh` and `python3 -u test/native/test_lan_tls.py`.
+They require a JDK, the Gradle cache from the build and Python with
+`cryptography`. TLS tests listen on loopback only.
 
 ## Physical-device validation
 

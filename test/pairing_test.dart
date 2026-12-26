@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:castlearq_mobile/src/features/home/home_screen.dart';
+import 'package:castlearq_mobile/src/features/chat/presentation/chat_screen.dart';
+import 'package:castlearq_mobile/src/features/settings/application/theme_controller.dart';
 import 'package:castlearq_mobile/src/features/workstation/application/pairing_controller.dart';
 import 'package:castlearq_mobile/src/features/workstation/infrastructure/lan_client.dart';
 import 'package:castlearq_mobile/src/features/workstation/infrastructure/pairing_platform.dart';
@@ -38,22 +40,32 @@ String _qr([Map<String, Object> overrides = const {}]) => jsonEncode({
   ...overrides,
 });
 
-Uint8List _response(int status, {bool approval = true, String? pin}) {
+Uint8List _response(
+  int status, {
+  bool approval = true,
+  String? pin,
+  String? expiry,
+}) {
   final fields = status == 201
       ? {
           'device_id': _uuid,
           'server_id': pin ?? _pin,
-          'expires_at': _date(approval ? 2592000 : 600),
+          'expires_at': expiry ?? _date(approval ? 2592000 : 600),
           if (approval) 'device_token': _device else 'access_token': _access,
         }
       : {
           'request_id': _uuid.replaceAll('-', ''),
           'error_code': {
             401: 'UNAUTHORIZED',
+            403: 'FORBIDDEN',
             404: 'NOT_FOUND',
             429: 'RATE_LIMITED',
           }[status],
         };
+  return _wire(status, fields);
+}
+
+Uint8List _wire(int status, Object fields) {
   final body = jsonEncode(fields);
   final retry = status == 429 ? 'Retry-After: 60\r\n' : '';
   return utf8.encode(
@@ -115,13 +127,55 @@ class _Platform implements PairingPlatform {
 class _Transport implements CancellableLanTransport {
   final calls = <LanRequest>[];
   int cancellations = 0;
+  String? expires;
+  int statusCode = 200;
+  int capabilitiesCode = 200;
+  FutureOr<Uint8List> Function(bool)? read;
+  int get connections => calls
+      .where(
+        (r) => ascii.decode(r.bytes).startsWith('POST /lan/v1/connections'),
+      )
+      .length;
+
+  Uint8List resource(bool status) {
+    final code = status ? statusCode : capabilitiesCode;
+    if (code != 200) return _response(code);
+    return _wire(
+      200,
+      status
+          ? {'server_id': _pin, 'api_version': 1, 'status': 'ready'}
+          : {
+              'capabilities': [
+                'capabilities.read',
+                if (statusCode == 200) 'status.read',
+              ],
+              'limits': {'requests_per_minute': 30, 'in_flight': 2},
+              'expires_at': expires,
+            },
+    );
+  }
+
   FutureOr<Uint8List> Function(LanRequest) respond = (request) =>
       _response(201, approval: request.awaitsApproval);
 
   @override
   Future<Uint8List> exchange(LanRequest request) async {
     calls.add(request);
-    return respond(request);
+    final line = ascii.decode(request.bytes).split('\r\n').first;
+    if (line.startsWith('GET ')) {
+      if (line != 'GET /lan/v1/status HTTP/1.1' &&
+          line != 'GET /lan/v1/capabilities HTTP/1.1') {
+        throw StateError('Ruta GET inesperada');
+      }
+      return (read ?? resource)(line.contains('/status '));
+    }
+    final response = await respond(request);
+    if (!request.awaitsApproval && response.isNotEmpty) {
+      final body =
+          jsonDecode(utf8.decode(response).split('\r\n\r\n').last) as Map;
+      expires = body['expires_at'] as String?;
+    }
+    return response;
   }
 
   @override
@@ -161,11 +215,11 @@ void main() {
     expect(platform.checks, 1);
     expect(transport.calls, isEmpty);
     await flow.confirm(LanEndpoint(flow.endpoint!.ip, 18443, 'b' * 64));
-    expect(flow.stage, PairingStage.idle);
+    expect(flow.stage, PairingStage.identityError);
     expect(transport.calls, isEmpty);
     platform.wrongRoot = true;
     await flow.scan();
-    expect(flow.stage, PairingStage.idle);
+    expect(flow.stage, PairingStage.identityError);
     expect(transport.calls, isEmpty);
   });
 
@@ -225,7 +279,7 @@ void main() {
     expect(flow.hasAccess, isFalse);
     expect(flow.linked, isTrue);
     expect(flow.deviceId, _uuid);
-    expect(transport.calls, hasLength(2));
+    expect(transport.calls, hasLength(4));
     await flow.unlink();
     expect(platform.bytes, isNull);
     expect(flow.stage, PairingStage.idle);
@@ -289,7 +343,7 @@ void main() {
     transport.respond = (_) => _response(201, pin: '0' * 64);
     await pair();
     expect(platform.bytes, isNull);
-    expect(flow.stage, PairingStage.idle);
+    expect(flow.stage, PairingStage.identityError);
     expect(transport.calls, hasLength(1));
   });
 
@@ -305,9 +359,11 @@ void main() {
       expect(flow.stage, PairingStage.provisional);
       transport.respond = (_) => _response(201, approval: false);
       await flow.reconnect();
-      expect(flow.stage, PairingStage.linked);
+      expect(flow.stage, PairingStage.connected);
       expect(transport.calls.map((call) => call.awaitsApproval), [
         true,
+        false,
+        false,
         false,
         false,
       ]);
@@ -326,7 +382,7 @@ void main() {
       expect(platform.deletes, 0);
       await restart();
       await flow.reconnect();
-      expect(transport.calls, hasLength(3));
+      expect(transport.calls, hasLength(5));
       expect(flow.stage, PairingStage.review);
       await flow.unlink();
       expect(platform.deletes, 1);
@@ -345,7 +401,7 @@ void main() {
     platform.bytes = Uint8List(2);
     await restart();
     expect(flow.stage, PairingStage.locked);
-    expect(transport.calls, hasLength(2));
+    expect(transport.calls, hasLength(4));
   });
 
   test('No activa ni sobrescribe si falla el almacén. Borrado fallido queda bloqueado', () async {
@@ -436,7 +492,8 @@ void main() {
       expect(find.textContaining(_invite), findsNothing);
       approval.complete(_response(201));
       await tester.pumpAndSettle();
-      expect(find.text('Workstation vinculada'), findsOneWidget);
+      expect(find.text('Conectada'), findsOneWidget);
+      await tester.ensureVisible(find.text('Desvincular'));
       expect(find.textContaining(_device), findsNothing);
       expect(find.textContaining(_access), findsNothing);
       await tester.tap(find.text('Desvincular'));
@@ -483,5 +540,371 @@ void main() {
     await tester.pumpAndSettle();
     expect(flow.stage, PairingStage.idle);
     expect(tester.takeException(), isNull);
+  });
+
+  group('Conexión de workstation', () {
+    test(
+      'El alta por sí sola no confirma la disponibilidad. Reinicio autenticado',
+      () async {
+        final pending = Completer<Uint8List>();
+        final started = Completer<void>();
+        transport.read = (status) {
+          if (!status) return transport.resource(false);
+          started.complete();
+          return pending.future;
+        };
+        final pairing = pair();
+        await started.future;
+        expect(flow.stage, PairingStage.connecting);
+        expect(flow.availability, isNull);
+        pending.complete(transport.resource(true));
+        await pairing;
+        expect(flow.stage, PairingStage.connected);
+        expect(flow.availability?.complete, isTrue);
+        expect(flow.availability?.capabilities?.requestsPerMinute, 30);
+        transport.read = null;
+        flow.dispose();
+        flow = PairingController(platform, transport);
+        await flow.start();
+        expect(flow.stage, PairingStage.connected);
+        expect(transport.connections, 2);
+        expect(transport.calls, hasLength(7));
+      },
+    );
+
+    for (final pairCodes in [(403, 403), (403, 200), (200, 403)]) {
+      test(
+        '403 parcial o total $pairCodes preserva permisos y credencial',
+        () async {
+          transport.statusCode = pairCodes.$1;
+          transport.capabilitiesCode = pairCodes.$2;
+          await pair();
+          expect(flow.stage, PairingStage.restricted);
+          expect(flow.availability?.statusAllowed, pairCodes.$1 == 200);
+          expect(flow.availability?.capabilities != null, pairCodes.$2 == 200);
+          expect(transport.calls, hasLength(4));
+          expect(flow.hasAccess, isTrue);
+          expect(platform.deletes, 0);
+        },
+      );
+    }
+
+    test(
+      '401 de lectura sustituye el acceso una vez y repite ambas lecturas',
+      () async {
+        var deny = true;
+        transport.read = (status) {
+          if (!status && deny) {
+            deny = false;
+            return _response(401);
+          }
+          return transport.resource(status);
+        };
+        await pair();
+        expect(flow.stage, PairingStage.connected);
+        expect(transport.connections, 2);
+        expect(transport.calls, hasLength(7));
+        expect(platform.deletes, 0);
+      },
+    );
+
+    test(
+      '401 persistente detiene el reintento y conserva la identidad local',
+      () async {
+        transport.statusCode = 401;
+        await pair();
+        expect(transport.connections, 2);
+        expect(flow.stage, PairingStage.review);
+        expect(flow.hasAccess, isFalse);
+        expect(flow.availability, isNull);
+        expect(platform.deletes, 0);
+        flow.suspend();
+        await flow.resume();
+        expect(transport.connections, 2);
+        expect((await platform.read())!.registration, Registration.review);
+      },
+    );
+
+    test(
+      'Un cambio de identidad TLS o de server_id detiene las lecturas',
+      () async {
+        await pair();
+        transport.read = (_) => _wire(200, {
+          'api_version': 1,
+          'status': 'ready',
+          'server_id': 'b' * 64,
+        });
+        await flow.reconnect();
+        expect(flow.stage, PairingStage.identityError);
+        expect(flow.hasAccess, isFalse);
+        expect(flow.availability, isNull);
+        final count = transport.calls.length;
+        flow.suspend();
+        await flow.resume();
+        flow.networkChanged(true);
+        expect(transport.calls.length, count);
+        transport.respond = (_) =>
+            throw const LanException(LanFailure.identity);
+        await flow.reconnect();
+        expect(flow.stage, PairingStage.identityError);
+        expect(transport.calls.last.workstation.serverId, _pin);
+        expect(platform.deletes, 0);
+      },
+    );
+
+    test(
+      'No reintenta por sí solo ante timeout o desconexión sin respuesta',
+      () async {
+        transport.read = (_) => throw TimeoutException('test');
+        await pair();
+        expect(flow.stage, PairingStage.unavailable);
+        expect(flow.availability, isNull);
+        expect(transport.calls, hasLength(3));
+        transport.read = null;
+        await flow.reconnect();
+        expect(flow.stage, PairingStage.connected);
+        expect(platform.deletes, 0);
+      },
+    );
+
+    test('Cancelación y exclusión mutua durante una lectura', () async {
+      await pair();
+      final pending = Completer<Uint8List>();
+      final started = Completer<void>();
+      transport.read = (_) {
+        started.complete();
+        return pending.future;
+      };
+      final active = flow.reconnect();
+      await started.future;
+      final count = transport.calls.length;
+      await Future.wait([flow.scan(), flow.reconnect(), flow.unlink()]);
+      expect(platform.deletes, 0);
+      expect(transport.calls.length, count);
+      flow.cancel();
+      pending.complete(transport.resource(true));
+      await active;
+      expect(flow.stage, PairingStage.linked);
+      expect(transport.calls.length, count);
+      expect(flow.availability, isNull);
+      expect(flow.hasAccess, isFalse);
+    });
+
+    test(
+      'Destruir el controlador interrumpe el TCP y descarta el GET tardío',
+      () async {
+        await pair();
+        final pending = Completer<Uint8List>();
+        final started = Completer<void>();
+        transport.read = (_) {
+          started.complete();
+          return pending.future;
+        };
+        final active = flow.reconnect();
+        await started.future;
+        final count = transport.calls.length;
+        flow.dispose();
+        flow = PairingController(platform, transport);
+        pending.complete(transport.resource(true));
+        await active;
+        expect(transport.cancellations, 1);
+        expect(transport.calls.length, count);
+      },
+    );
+
+    test('Límite local impide superar 30 inicios en la ventana', () async {
+      await pair();
+      for (var i = 0; i < 18; i++) {
+        await flow.reconnect();
+      }
+      expect(transport.calls, hasLength(30));
+      expect(flow.limited, isTrue);
+      expect(flow.availability, isNull);
+      expect(platform.deletes, 0);
+    });
+
+    testWidgets('429 bloquea botones y revalidación automática durante 60 s', (
+      tester,
+    ) async {
+      transport.statusCode = 429;
+      await pair();
+      expect(flow.stage, PairingStage.throttled);
+      final count = transport.calls.length;
+      flow.suspend();
+      await flow.resume();
+      flow.networkChanged(true);
+      await tester.pump(const Duration(seconds: 59));
+      await flow.reconnect();
+      expect(flow.limited, isTrue);
+      expect(transport.calls.length, count);
+      await tester.pump(const Duration(seconds: 1));
+      expect(flow.limited, isFalse);
+      expect(transport.calls.length, count);
+      transport.statusCode = 200;
+      await flow.reconnect();
+      expect(flow.stage, PairingStage.connected);
+      await flow.unlink();
+    });
+
+    testWidgets('La pérdida de LAN invalida y la recuperación agrupa eventos', (
+      tester,
+    ) async {
+      await pair();
+      flow.networkChanged(false);
+      expect(flow.stage, PairingStage.unavailable);
+      expect(flow.availability, isNull);
+      flow.networkChanged(true);
+      flow.networkChanged(true);
+      await tester.pump(const Duration(seconds: 1));
+      expect(flow.stage, PairingStage.connected);
+      expect(transport.connections, 2);
+      await tester.pump(const Duration(seconds: 5));
+      expect(transport.connections, 2);
+      await flow.unlink();
+    });
+
+    testWidgets('El acceso vence y se renueva una vez sin crear un bucle', (
+      tester,
+    ) async {
+      transport.respond = (r) => _response(
+        201,
+        approval: r.awaitsApproval,
+        expiry: r.awaitsApproval ? null : _date(10),
+      );
+      await pair();
+      await tester.pump(const Duration(seconds: 11));
+      expect(flow.stage, PairingStage.connected);
+      expect(transport.connections, 2);
+      await tester.pump(const Duration(seconds: 11));
+      expect(flow.hasAccess, isFalse);
+      expect(flow.stage, PairingStage.linked);
+      expect(flow.availability, isNull);
+      expect(transport.connections, 2);
+      await flow.unlink();
+    });
+
+    testWidgets(
+      'Segundo plano sin tráfico. Al regresar se revalida una sola vez',
+      (tester) async {
+        await pair();
+        flow.suspend();
+        expect(flow.availability, isNull);
+        flow.networkChanged(true);
+        await tester.pump(const Duration(minutes: 12));
+        expect(transport.calls, hasLength(4));
+        expect(flow.hasAccess, isFalse);
+        await flow.resume();
+        await flow.resume();
+        expect(flow.stage, PairingStage.connected);
+        expect(transport.calls, hasLength(7));
+        final stages = <PairingStage>[];
+        flow.addListener(() => stages.add(flow.stage));
+        await flow.unlink();
+        expect(stages, [PairingStage.unlinking, PairingStage.idle]);
+        flow.suspend();
+        await flow.resume();
+        expect(transport.calls, hasLength(7));
+      },
+    );
+
+    testWidgets('Permisos parciales en 320 × 568 con texto al 200 %', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      transport.statusCode = 403;
+      await pair();
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: HomeScreen(pairing: flow),
+        ),
+      );
+      expect(find.text('Permisos insuficientes'), findsOneWidget);
+      expect(find.text('Estado (status.read) · Sin permiso'), findsOneWidget);
+      expect(
+        find.text('Capacidades (capabilities.read) · Autorizado'),
+        findsOneWidget,
+      );
+      expect(find.text('Conectada'), findsNothing);
+      await tester.ensureVisible(find.text('Actualizar estado'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await flow.unlink();
+    });
+
+    for (final brightness in Brightness.values) {
+      testWidgets('Chat, estado accesible y permisos en tema $brightness', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(360, 740);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final theme = ThemeController();
+        addTearDown(theme.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(
+              colorScheme: ColorScheme.fromSeed(
+                seedColor: Colors.teal,
+                brightness: brightness,
+              ),
+            ),
+            home: ChatScreen(
+              themeController: theme,
+              createPairing: () => PairingController(platform, transport),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Workstation'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Conectar una workstation'));
+        await tester.pumpAndSettle();
+        final confirm = find.textContaining('Verifiqué la IP');
+        await tester.ensureVisible(confirm);
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+        expect(find.text('Conectada'), findsOneWidget);
+        expect(find.textContaining('status.read'), findsOneWidget);
+        expect(find.textContaining('capabilities.read'), findsOneWidget);
+        expect(find.bySemanticsLabel('Actualizar estado'), findsOneWidget);
+        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.text('Workstation: Conectada'), findsOneWidget);
+        expect(find.textContaining('Modo demostración local'), findsOneWidget);
+        final count = transport.calls.length;
+        await tester.enterText(find.byType(TextField), 'Prueba local');
+        await tester.pump();
+        await tester.tap(find.widgetWithText(FilledButton, 'Enviar'));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        expect(find.text('Respuesta simulada'), findsOneWidget);
+        expect(transport.calls.length, count);
+        for (final state in [
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        await tester.pumpAndSettle();
+        expect(transport.calls.length, count + 2);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
   });
 }
