@@ -209,6 +209,28 @@ void main() {
     await flow.confirm(flow.endpoint!);
   }
 
+  test(
+    'Android recupera el vínculo desde una respuesta inmutable del motor',
+    () async {
+      await pair();
+      const channel = 'dev.nicobrunaf.castlearq_mobile/credentials';
+      const codec = StandardMethodCodec();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMessageHandler(channel, (call) async {
+        expect(codec.decodeMethodCall(call!).method, 'read');
+        return codec
+            .encodeSuccessEnvelope(platform.bytes!)
+            .asUnmodifiableView();
+      });
+      addTearDown(() => messenger.setMockMessageHandler(channel, null));
+
+      final record = await AndroidPairingPlatform(isAndroid: true).read();
+      expect(record?.registration, Registration.activated);
+      expect(record?.device.deviceId, _uuid);
+    },
+  );
+
   test('No hay tráfico antes de confirmar los datos de consola', () async {
     await flow.scan();
     expect(flow.stage, PairingStage.confirm);

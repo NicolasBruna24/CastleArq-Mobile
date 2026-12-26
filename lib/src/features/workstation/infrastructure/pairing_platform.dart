@@ -71,8 +71,11 @@ final class AndroidPairingPlatform implements PairingPlatform {
 
   @override
   Future<PairingRecord?> read() async {
-    final bytes = await _call<Uint8List>('read');
-    if (bytes == null) return null;
+    final response = await _call<Uint8List>('read');
+    if (response == null) return null;
+    // El motor puede entregar una vista de solo lectura. Solo podemos
+    // sobrescribir nuestra propia copia al terminar la decodificación.
+    final bytes = Uint8List.fromList(response);
     try {
       return PairingRecord.decode(bytes);
     } on LanException catch (e) {
