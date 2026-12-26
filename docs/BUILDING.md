@@ -10,8 +10,11 @@
 | Device | Android 10 (API 29) or newer for platform TLS 1.3 and ALPN |
 | Android SDK | with `platform-tools` (ADB); `ANDROID_HOME` / `ANDROID_SDK_ROOT` set |
 
-Only Android is supported by this repository. The app builds a debug
-APK; no release signing configuration is present.
+Only Android is supported. The debug APK tested in [M2-04](reports/M2-04.md)
+declared minSdk 29 and targetSdk 36. Physical validation covered one
+Android 16 phone (API 36). Earlier reports that mention minSdk 24 predate
+the change in M2-03. Other supported Android versions remain untested
+on hardware. No release signing configuration is present.
 
 ## Quick start
 
@@ -60,8 +63,14 @@ They require a JDK, the Gradle cache from the build and Python with
 
 ## Physical-device validation
 
-Install the debug APK with ADB (`adb install -r
-build/app/outputs/flutter-apk/app-debug.apk`) and verify the initial
-disconnected state, the simulated chat, and the appearance screen.
-Record device model and Android version with any validation report;
-do not publish local SDK paths.
+With the owner's permission, check the package name and signing certificate
+before updating an existing installation. For a single USB phone, use
+`adb -d install -r build/app/outputs/flutter-apk/app-debug.apk` to preserve
+app data. A fresh installation starts disconnected. An activated link
+triggers an authenticated check on launch. Chat stays in demonstration mode.
+
+Pairing requires the rear camera, camera permission and a private local
+network shared with Core. The debug build and automated tests do not require
+a live workstation. See [M2 validation and limits](reports/M2-CLOSE.md)
+for the Wi-Fi campaign. Keep invitations, device identifiers, tokens and
+personal paths out of reports.

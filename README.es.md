@@ -1,22 +1,16 @@
 # CastleArq Mobile
 
-> **Experimental / pre-alpha.** M0 y M1 están cerradas. La conectividad
-> local está en desarrollo hasta [M2-03](docs/reports/M2-03.md).
+> **Experimental / pre-alpha.** [M2 cerrada](docs/reports/M2-CLOSE.md)
+> el 26 de diciembre de 2026. La conexión segura con CastleArq Core se
+> validó en Android 16 por Wi-Fi con TLS 1.3.
 
-CastleArq Mobile es el cliente móvil del ecosistema CastleArq. Su
-objetivo es permitir que el usuario acceda desde el teléfono a la
-infraestructura personal de IA que reside en su workstation, sin
-ejecutar inferencia en el dispositivo.
+CastleArq Mobile es el cliente Android de CastleArq. En una LAN privada
+puedes vincular una workstation, comprobar su disponibilidad y consultar
+los permisos de tu teléfono. **El chat sigue en modo demostración local**
+incluso con la workstation conectada. Los mensajes se quedan en el teléfono.
+No hay inferencia remota ni acceso desde Internet.
 
-El ecosistema es Intel-first, pero esta aplicación **no** requiere
-hardware Intel y **no** ejecuta actualmente inferencias reales. El chat
-simula las respuestas localmente. El uso de red se limita a vincular y
-comprobar una workstation en la LAN privada.
-
-**Estado:** experimental / pre-alpha. El repositorio se está
-preparando para su primera publicación como proyecto experimental de
-código abierto. Hasta que el repositorio se cree, no se incluyen
-enlaces públicos a él.
+El ecosistema prioriza Intel. Mobile no requiere hardware Intel.
 
 ## Capturas
 
@@ -36,24 +30,30 @@ salida de un modelo.
   <img src="docs/screenshots/appearance.png" width="220" alt="Pantalla Apariencia con temas Sistema, Claro y Oscuro">
 </p>
 
-## Relación con el resto de CastleArq
+## Conexión con la workstation
 
-- **CastleArq Core**: el servicio del lado de la workstation donde la
-  inferencia se ejecutará en fases futuras. Aún no conectado.
-- **CastleArq Desktop**: el cliente de escritorio del ecosistema.
-  Este repositorio es independiente de él.
-- **CastleArq Mobile** (este repositorio): el cliente Android. En M1
-  solo simula la experiencia de chat localmente.
+1. En la misma red local, abre **Workstation** desde el banner del chat.
+   El propietario debe habilitar Core LAN v1 y generar una invitación de un uso.
+2. Toca **Conectar una workstation** y escanea el QR. Compara la IP, el
+   puerto y la huella SHA-256 completa con la consola de Core. Cancela
+   si algún dato difiere.
+3. Compara el código de ocho cifras y la huella en ambas pantallas antes
+   de aprobar el alta en la workstation. El dispositivo empieza sin permisos.
+4. El propietario concede `status.read` y `capabilities.read` desde Core.
+   Toca **Actualizar estado** para comprobar el acceso.
 
-## Estado actual (M0 + M1 cerradas)
+La app se comunica directamente con Core. CastleArq Desktop es un cliente
+independiente. **Desvincular** elimina la credencial local. Para revocar
+el acceso, el propietario debe retirar el dispositivo en Core.
 
-- **M0 — Foundation & Environment Discovery**: cerrada el 2026-12-22.
-- **M1 — Chat Experience**: cerrada el 2026-12-24. Validada en un
-  teléfono Android físico (Xiaomi 23090RA98G, Android 16 / API 36).
-  Una excepción documentada: la prueba física de error y reintento
-  no era ejecutable con la compilación actual (el proveedor simulado
-  no falla por defecto), por lo que ese comportamiento está cubierto
-  solo por pruebas automatizadas. Ver `docs/reports/M1-CLOSE.md`.
+## Hitos cerrados
+
+- M0 estableció la base del proyecto el 2026-12-22.
+- [M1](docs/reports/M1-CLOSE.md) validó el chat local el 2026-12-24.
+  El error y reintento del chat tienen cobertura automatizada.
+- [M2](docs/reports/M2-04.md) validó el vínculo con Core 0.11.0 en un
+  teléfono Android 16, incluida la recuperación tras reinicios, la pérdida
+  de Wi-Fi y la revocación.
 
 ## Funcionalidades implementadas
 
@@ -71,23 +71,10 @@ salida de un modelo.
   de texto hasta 2.0 en pruebas automatizadas.
 - Las conversaciones se mantienen en memoria. El chat no envía mensajes a Core.
 
-## Funcionalidades planificadas (no implementadas)
+## Fases futuras
 
-Las fases futuras son provisionales y requieren autorización expresa
-antes de iniciarse. Ver `docs/PUBLIC-ROADMAP.md` y
-`docs/roadmap/ROADMAP.md`:
-
-- M2-04 — Validación física de la conectividad local
-- M3 — Streaming y cancelación
-- M4 — Persistencia de conversaciones
-- M5 — Integración con CastleArq Core
-- M6 — Autenticación y pareado de dispositivos
-- M7 — Acceso remoto seguro
-- M8 — Entrada multimodal
-- M9 — Gestión de energía de la workstation
-- M10 — Agentes y herramientas
-- M11 — Generación multimedia
-- M12 — Memoria personal
+M3 sigue pendiente de autorización. Consulta la [hoja de ruta pública](docs/PUBLIC-ROADMAP.md)
+y el [plan de fases](docs/roadmap/ROADMAP.md).
 
 ## Arquitectura
 
@@ -104,17 +91,12 @@ lib/
 test/                                  Pruebas de Flutter y JVM local
 ```
 
-Cliente delgado: la inferencia pertenece a la workstation, nunca al
-teléfono. El estado del chat vive en memoria. El proveedor de inferencia se
-inyecta, de modo que un proveedor real futuro podrá sustituir al
-simulado sin tocar el dominio ni la presentación. Detalles:
-`docs/architecture/OVERVIEW.md` y
-`docs/architecture/M1-CHAT-ARCHITECTURE.md`.
+El chat usa `MockInferenceProvider`. El controlador de vinculación gestiona
+el acceso a Core de forma independiente. Consulta el [resumen de arquitectura](docs/architecture/OVERVIEW.md).
 
 ## Requisitos y compilación
 
 - Android 10 (API 29) o posterior. El QR requiere cámara trasera.
-
 - Flutter `>=3.50.3` (Dart `^3.14.3`), Android SDK con
   `platform-tools`, JDK 17.
 - Verificado con Flutter 3.50.3 / Dart 3.14.3.
@@ -131,17 +113,13 @@ APK debug). Detalles completos: `docs/BUILDING.md`.
 
 ## Limitaciones conocidas
 
-- Solo demostración: las respuestas son textos simulados fijos, no
-  salida de un modelo.
-- Una vinculación local a la vez. Está pendiente validar físicamente el APK de M2.
-- Los temas no se guardan entre reinicios.
-- Solo Android está presente en este repositorio; no se afirma
-  compatibilidad con otras plataformas.
-- La compatibilidad solo se validó físicamente en un dispositivo
-  (Android 16 / API 36); no se afirma compatibilidad más amplia.
-- Las capturas de este repositorio son capturas reales de un
-  dispositivo validado; solo muestran el modo de demostración
-  local.
+- Solo se admite una vinculación. El estado refleja la última comprobación
+  autenticada. Si Core se detiene sin cambiar la red, usa **Actualizar estado**.
+- Android 10 es el mínimo declarado. La validación física se realizó en un
+  único teléfono Android 16 (API 36).
+- Los temas y las conversaciones se pierden al reiniciar la app.
+- Una copia de un token Bearer vigente permite usar sus permisos. Consulta
+  la [política de seguridad](SECURITY.md).
 
 ## Licencia
 

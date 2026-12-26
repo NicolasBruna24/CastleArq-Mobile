@@ -36,9 +36,10 @@ Instrucciones para agentes de desarrollo que trabajen en este repositorio.
 
 - Fase M0: cerrada oficialmente el 2026-12-22; ver
   `docs/reports/M0-FOUNDATION.md` (§9).
-- Fase M1: cerrada oficialmente el 2026-12-24; ver
-  `docs/reports/M1-CLOSE.md` (§5). No avanzar a M2 sin
-  autorización explícita.
+- Fase M1 cerrada el 2026-12-24. Ver `docs/reports/M1-CLOSE.md` (§5).
+- Fase M2 cerrada el 2026-12-26. Ver `docs/reports/M2-CLOSE.md`.
+  La conectividad LAN está validada. El chat conserva la demostración
+  local. No iniciar M3 ni otra fase sin autorización expresa.
 - Arquitectura: `docs/architecture/OVERVIEW.md`.
 - Roadmap: `docs/roadmap/ROADMAP.md`.
 
@@ -48,4 +49,6 @@ Instrucciones para agentes de desarrollo que trabajen en este repositorio.
 - Dependencias mínimas: solo añadir paquetes con justificación concreta y
   registrada. En M0/M1 solo se usan los SDK de Flutter, `flutter_lints`
   y `material_ui` (justificada en `docs/reports/M0-FOUNDATION.md` §3.4).
-- Estado inicial: desconectado, sin workstation vinculada.
+- En M2 se usan CameraX y ZXing para QR. Ver `docs/reports/M2-02.md`.
+- Sin vínculo, iniciar desconectado. Con una credencial activada, comprobar
+  estado y capacidades con el mismo acceso antes de mostrar «Conectada».

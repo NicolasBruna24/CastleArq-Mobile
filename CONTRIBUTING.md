@@ -1,7 +1,7 @@
 # Contributing to CastleArq Mobile
 
-CastleArq Mobile is experimental / pre-alpha. M0 and M1 are closed;
-later phases have not started. Contributions that start a new phase,
+CastleArq Mobile is experimental / pre-alpha. M0 through M2 are closed.
+M3 has not started. Contributions that start a new phase,
 add dependencies, or change the architecture need explicit maintainer
 approval first — please open an issue to discuss before sending a
 large change.
@@ -14,9 +14,9 @@ large change.
   `docs/PUBLIC-ROADMAP.md`, and `docs/roadmap/ROADMAP.md` consistent
   with what the code actually does.
 - No new dependencies without a concrete, documented justification.
-- The app currently makes no network calls and stores no data. Do
-  not add network, persistence, or authentication outside the phase
-  that authorises it.
+- Keep networking within the four Core LAN v1 operations documented in
+  [M2](docs/reports/M2-CLOSE.md). Protect the stored device credential
+  with Android Keystore. Keep chat messages in memory and off the network.
 - Keep the simulated nature of the chat clearly labelled in the UI.
 
 ## Development setup
