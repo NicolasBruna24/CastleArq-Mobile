@@ -1,23 +1,31 @@
 # CastleArq Mobile
 
-> **Experimental / pre-alpha.** [M2 cerrada](docs/reports/M2-CLOSE.md)
-> el 26 de diciembre de 2026. La conexión segura con CastleArq Core se
-> validó en Android 16 por Wi-Fi con TLS 1.3.
+> **Experimental / pre-alpha.** [M3 cerrada](docs/reports/M3-CLOSE.md)
+> el 27 de diciembre de 2026. Se validó el chat real en un teléfono
+> Android 16 (API 36) por Wi-Fi en una LAN privada.
 
-CastleArq Mobile es el cliente Android de CastleArq. En una LAN privada
-puedes vincular una workstation, comprobar su disponibilidad y consultar
-los permisos de tu teléfono. **El chat sigue en modo demostración local**
-incluso con la workstation conectada. Los mensajes se quedan en el teléfono.
-No hay inferencia remota ni acceso desde Internet.
+CastleArq Mobile es el cliente Android de CastleArq. Empieza en
+**Demostración local**, con respuestas simuladas en el teléfono.
+Si eliges **Chat real**, Mobile envía cada mensaje a CastleArq Core
+por LAN v2. El modelo se ejecuta en la workstation y mantiene el
+contexto mientras la sesión siga vigente. La distribución pública de
+Core compatible con este flujo está pendiente.
 
 El ecosistema prioriza Intel. Mobile no requiere hardware Intel.
 
 ## Capturas
 
-Capturas de M1 en el dispositivo físico validado (Xiaomi
-23090RA98G, Android 16 / API 36). Todas las respuestas de chat
-que se muestran son **demostraciones locales simuladas**, no
-salida de un modelo.
+En M3, el tercer turno pasó de respuesta provisional a confirmada.
+El panel de la segunda captura ya muestra el límite ajustado para la
+siguiente prueba.
+
+<p align="center">
+  <img src="docs/reports/M3-03/turno-provisional.png" width="220" alt="Chat real con el mensaje pendiente y la respuesta provisional mientras llega texto">
+  <img src="docs/reports/M3-03/turno-confirmado.png" width="220" alt="Respuesta confirmada por Core y tres turnos completados">
+</p>
+
+Las capturas históricas de M1 muestran la **demostración local** y la
+apariencia en el mismo dispositivo.
 
 <p align="center">
   <img src="docs/screenshots/chat-empty.png" width="220" alt="Chat vacío en modo demostración local, workstation desconectada">
@@ -32,19 +40,38 @@ salida de un modelo.
 
 ## Conexión con la workstation
 
-1. En la misma red local, abre **Workstation** desde el banner del chat.
-   El propietario debe habilitar Core LAN v1 y generar una invitación de un uso.
+1. Con el teléfono y la workstation en la misma red Wi-Fi privada, abre
+   **Workstation**. Pide al propietario una invitación de un uso de LAN v2.
+   LAN v1 solo admite vinculación, autenticación y consultas de estado y
+   permisos. Para pasar a v2 hay que desvincular y repetir el alta.
 2. Toca **Conectar una workstation** y escanea el QR. Compara la IP, el
-   puerto y la huella SHA-256 completa con la consola de Core. Cancela
-   si algún dato difiere.
-3. Compara el código de ocho cifras y la huella en ambas pantallas antes
-   de aprobar el alta en la workstation. El dispositivo empieza sin permisos.
-4. El propietario concede `status.read` y `capabilities.read` desde Core.
-   Toca **Actualizar estado** para comprobar el acceso.
+   puerto y la huella SHA-256 completa de la CA con la consola de Core.
+3. Antes de aprobar, coteja en ambas pantallas el código de ocho cifras,
+   la huella de la CA y, en v2, la de la clave pública del teléfono.
+   Cancela si algún dato difiere.
+4. El dispositivo empieza sin permisos. El propietario concede
+   `status.read` y `capabilities.read` para las comprobaciones básicas.
+   Para conversar también debe conceder los permisos de inferencia,
+   habilitarla y publicar un modelo admitido para el teléfono.
+   Toca **Actualizar estado**.
 
 La app se comunica directamente con Core. CastleArq Desktop es un cliente
 independiente. **Desvincular** elimina la credencial local. Para revocar
 el acceso, el propietario debe retirar el dispositivo en Core.
+
+## Conversar con un modelo
+
+En **Modo de chat**, elige **Chat real**. Revisa los límites del modelo
+publicado y toca **Abrir sesión**. Cuando esté lista, puedes ajustar
+el máximo de tokens por respuesta. Cada turno muestra el texto según
+llega y solo se incorpora a la conversación cuando queda confirmado.
+
+Usa **Detener** para cancelar. Si la detención queda pendiente, pulsa
+**Comprobar estado**. Tras un corte de Wi-Fi, recupera la conexión y
+comprueba la sesión antes de enviar otro mensaje. Mobile no reenvía
+mensajes ni inventa respuestas perdidas. Usa **Cerrar sesión** para
+liberar el motor antes de cambiar de modelo o volver a la demostración.
+Si el cierre queda sin confirmar, revisa el estado en Core.
 
 ## Hitos cerrados
 
@@ -54,27 +81,29 @@ el acceso, el propietario debe retirar el dispositivo en Core.
 - [M2](docs/reports/M2-04.md) validó el vínculo con Core 0.11.0 en un
   teléfono Android 16, incluida la recuperación tras reinicios, la pérdida
   de Wi-Fi y la revocación.
+- [M3](docs/reports/M3-CLOSE.md) validó tres turnos en una misma sesión,
+  respuestas incrementales, cancelación, recuperación de Wi-Fi y liberación del motor.
 
 ## Funcionalidades implementadas
 
-- Pantalla de chat como experiencia principal, en modo demostración
-  local claramente identificado: respuestas simuladas en español,
-  indicador de espera, banner de error con reintento (solo pruebas
-  automatizadas, ver arriba).
-- Vinculación por QR con Core LAN v1 sobre TLS 1.3, credencial protegida
-  con Android Keystore y consultas autenticadas de estado y permisos.
-  Toca el banner de workstation para verificar el acceso u olvidar el vínculo local.
+- Demostración con respuestas simuladas en español e indicador de espera.
+  Un fallo del chat real nunca activa la simulación.
+- Vinculación por QR con LAN v1 y v2 sobre TLS 1.3. Cada alta v2 usa
+  una clave individual en Android Keystore y un certificado de cliente
+  para mTLS 1.3 desde la activación.
+- Catálogo autorizado de Core, sesiones, respuestas incrementales,
+  cancelación y recuperación ante interrupciones.
 - Pantalla secundaria de Workstation y pantalla de Apariencia.
 - Temas de apariencia: Sistema / Claro / Oscuro, solo **en memoria**
   (al reiniciar la app vuelve a Sistema).
 - Diseño responsive validado a 320×568 y 412×915, incluido escalado
   de texto hasta 2.0 en pruebas automatizadas.
-- Las conversaciones se mantienen en memoria. El chat no envía mensajes a Core.
+- Las conversaciones se mantienen separadas en memoria.
 
 ## Fases futuras
 
-M3 sigue pendiente de autorización. Consulta la [hoja de ruta pública](docs/PUBLIC-ROADMAP.md)
-y el [plan de fases](docs/roadmap/ROADMAP.md).
+La persistencia del historial sigue pendiente. Consulta la
+[hoja de ruta pública](docs/PUBLIC-ROADMAP.md) y el [plan de fases](docs/roadmap/ROADMAP.md).
 
 ## Arquitectura
 
@@ -84,19 +113,20 @@ Flutter feature-first:
 lib/
   main.dart                            Punto de entrada
   src/app.dart                         MaterialApp, posee ThemeController
-  src/features/chat/                   Dominio, controlador, proveedor simulado, UI
+  src/features/chat/                   Dominio, controlador, proveedores de chat e interfaz
   src/features/home/                   Pantalla Workstation y estado
   src/features/settings/               Controlador de tema y pantalla de apariencia
   src/features/workstation/            Vinculación, conexión y permisos LAN
 test/                                  Pruebas de Flutter y JVM local
 ```
 
-El chat usa `MockInferenceProvider`. El controlador de vinculación gestiona
-el acceso a Core de forma independiente. Consulta el [resumen de arquitectura](docs/architecture/OVERVIEW.md).
+`ChatController` usa `MockInferenceProvider` en la demostración y
+`PairingController.remote` en el chat real. Consulta el
+[resumen de arquitectura](docs/architecture/OVERVIEW.md).
 
 ## Requisitos y compilación
 
-- Android 10 (API 29) o posterior. El QR requiere cámara trasera.
+- Android 10 (API 29) es el mínimo declarado. El QR requiere cámara trasera.
 - Flutter `>=3.50.3` (Dart `^3.14.3`), Android SDK con
   `platform-tools`, JDK 17.
 - Verificado con Flutter 3.50.3 / Dart 3.14.3.
@@ -115,18 +145,22 @@ APK debug). Detalles completos: `docs/BUILDING.md`.
 
 - Solo se admite una vinculación. El estado refleja la última comprobación
   autenticada. Si Core se detiene sin cambiar la red, usa **Actualizar estado**.
-- Android 10 es el mínimo declarado. La validación física se realizó en un
-  único teléfono Android 16 (API 36).
-- Los temas y las conversaciones se pierden al reiniciar la app.
-- Una copia de un token Bearer vigente permite usar sus permisos. Consulta
-  la [política de seguridad](SECURITY.md).
+- El [perfil probado](docs/reports/M3-03.md) fue Android 16, Core 0.11.0,
+  Intel Arc Pro B70, Qwen 3.8 27B Q4_K_M, llama.cpp build 10666,
+  Vulkan y 16 384 tokens de contexto. Solo se admiten perfiles autorizados
+  por Core. Faltan pruebas en API 29 y en otras configuraciones.
+- Abrir una sesión llevó unos 38 s y el primer fragmento tardó unos 34 s
+  desde el envío. Queda por medir la causa de la latencia.
+- Renovar el acceso invalida las sesiones anteriores. Los temas y las
+  conversaciones se pierden al reiniciar la app.
+- No hay acceso desde Internet ni encendido o apagado remoto. La publicación
+  en Google Play sigue pendiente. Consulta la [política de seguridad](SECURITY.md).
 
 ## Licencia
 
-Licenciado bajo la Apache License, Version 2.0. Consulta `LICENSE`
-para el texto íntegro. Las dependencias de terceros conservan sus
-propias licencias (BSD-3-Clause y Apache 2.0); consulta
-`docs/reports/PUBLISHING-AUDIT.md` para el inventario.
+La aplicación se distribuye bajo Apache License 2.0. Consulta [LICENSE](LICENSE).
+Las dependencias conservan sus licencias. [M3-01](docs/reports/M3-01.md)
+documenta el uso de Bouncy Castle y su aviso MIT.
 
 ## Contribuir
 

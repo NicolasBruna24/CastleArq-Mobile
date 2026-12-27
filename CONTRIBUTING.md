@@ -1,7 +1,8 @@
 # Contributing to CastleArq Mobile
 
-CastleArq Mobile is experimental / pre-alpha. M0 through M2 are closed.
-M3 has not started. Contributions that start a new phase,
+CastleArq Mobile is experimental / pre-alpha. M0 through [M3](docs/reports/M3-CLOSE.md)
+are closed. M3 covers one physical Android 16 profile. API 29 validation
+is pending. Contributions that start a new phase,
 add dependencies, or change the architecture need explicit maintainer
 approval first — please open an issue to discuss before sending a
 large change.
@@ -14,10 +15,12 @@ large change.
   `docs/PUBLIC-ROADMAP.md`, and `docs/roadmap/ROADMAP.md` consistent
   with what the code actually does.
 - No new dependencies without a concrete, documented justification.
-- Keep networking within the four Core LAN v1 operations documented in
-  [M2](docs/reports/M2-CLOSE.md). Protect the stored device credential
-  with Android Keystore. Keep chat messages in memory and off the network.
-- Keep the simulated nature of the chat clearly labelled in the UI.
+- Keep [LAN v1](docs/reports/M2-CLOSE.md) limited to connectivity.
+  Real chat requires explicit selection, an authorised Core model and
+  [LAN v2](docs/reports/M3-02.md) with mutual TLS 1.3. Keep device keys
+  in Android Keystore and chat history in memory.
+- Label simulated replies clearly and keep demo messages on the phone.
+  Never substitute a simulation for a failed remote turn.
 
 ## Development setup
 

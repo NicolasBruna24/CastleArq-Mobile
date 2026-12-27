@@ -38,8 +38,9 @@ Instrucciones para agentes de desarrollo que trabajen en este repositorio.
   `docs/reports/M0-FOUNDATION.md` (§9).
 - Fase M1 cerrada el 2026-12-24. Ver `docs/reports/M1-CLOSE.md` (§5).
 - Fase M2 cerrada el 2026-12-26. Ver `docs/reports/M2-CLOSE.md`.
-  La conectividad LAN está validada. El chat conserva la demostración
-  local. No iniciar M3 ni otra fase sin autorización expresa.
+- Fase M3 cerrada el 2026-12-27 para Android 16 físico (API 36).
+  Ver [M3-CLOSE](docs/reports/M3-CLOSE.md). API 29 sigue pendiente.
+  No iniciar M4 ni otra intervención sin autorización expresa.
 - Arquitectura: `docs/architecture/OVERVIEW.md`.
 - Roadmap: `docs/roadmap/ROADMAP.md`.
 
@@ -50,5 +51,13 @@ Instrucciones para agentes de desarrollo que trabajen en este repositorio.
   registrada. En M0/M1 solo se usan los SDK de Flutter, `flutter_lints`
   y `material_ui` (justificada en `docs/reports/M0-FOUNDATION.md` §3.4).
 - En M2 se usan CameraX y ZXing para QR. Ver `docs/reports/M2-02.md`.
+- En M3 se usa Bouncy Castle 1.86 solo para la CSR PKCS #10.
+  Ver [M3-01](docs/reports/M3-01.md).
 - Sin vínculo, iniciar desconectado. Con una credencial activada, comprobar
   estado y capacidades con el mismo acceso antes de mostrar «Conectada».
+- Mantener la demostración local como modo inicial y LAN v1 limitada a
+  conectividad. El chat real requiere selección explícita, LAN v2, mTLS 1.3
+  con clave en Android Keystore y una oferta autorizada por Core.
+- Mantener el borrador fuera del historial confirmado. No reenviar turnos
+  automáticamente ni sustituir un fallo por texto simulado. Un 202 o el
+  cierre del lector no acreditan la liberación del motor.

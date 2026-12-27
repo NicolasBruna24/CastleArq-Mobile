@@ -1,13 +1,16 @@
 # Arquitectura — CastleArq Mobile
 
-[M2 cerrada el 2026-12-26](../reports/M2-CLOSE.md). La aplicación combina
-el [chat local de M1](M1-CHAT-ARCHITECTURE.md) con una conexión autenticada
-al perfil LAN v1 de Core 0.11.0, validada en Android 16.
+[M3 cerrada el 2026-12-27](../reports/M3-CLOSE.md) para el perfil físico
+Android 16. La interfaz del [chat de M1](M1-CHAT-ARCHITECTURE.md) ofrece
+demostración local y chat real. [LAN v1](../reports/M2-CLOSE.md) conserva
+las cuatro operaciones de conectividad. LAN v2 añade identidad individual
+e inferencia remota.
 
 ## Principios
 
-- El chat usa un proveedor simulado. Mobile no ejecuta modelos ni envía
-  mensajes a Core. La conexión LAN tiene un ciclo de vida propio.
+- Mobile arranca en demostración local. Solo la selección explícita del
+  modo real permite enviar mensajes a Core. El modelo y el contexto
+  remoto residen en la workstation.
 - El transporte, los contratos y el almacenamiento pertenecen a
   infraestructura. El controlador coordina las operaciones y la
   presentación muestra su estado.
@@ -20,8 +23,8 @@ lib/
   main.dart                           runApp
   src/app.dart                        MaterialApp; posee el ThemeController
   src/features/chat/
-    domain/                           Conversation, Message, InferenceProvider
-    application/                      ChatController
+    domain/                           Conversation, Message, InferenceProvider, SessionInferenceProvider
+    application/                      ChatController y RemoteInferenceProvider
     infrastructure/                   MockInferenceProvider (respuestas simuladas)
     presentation/                     ChatScreen y widgets (compositor, banners, etc.)
   src/features/home/
@@ -40,11 +43,11 @@ android/                              API 29+, canales nativos, TLS, cámara y K
 ## Decisiones adoptadas en M1
 
 - Estado con `ChangeNotifier` (`ChatController`, `ThemeController`).
-- `ChatScreen` inyecta el proveedor en `ChatController`. El dominio solo
-  conoce la interfaz. Las respuestas son simuladas y deterministas.
+- La demostración utiliza `MockInferenceProvider` con respuestas simuladas
+  y deterministas. M3 reutiliza el controlador y la pantalla del chat.
 - Apariencia sistema/claro/oscuro mantenida solo en memoria.
 - La navegación se hace con widgets y `Navigator`; no hay router.
-- El chat mantiene las conversaciones en memoria y fuera de la red.
+- Las conversaciones se mantienen en memoria. La demostración funciona sin red.
 
 ## Decisiones candidatas (no adoptadas)
 
@@ -53,18 +56,17 @@ android/                              API 29+, canales nativos, TLS, cámara y K
 | Gestión de estado | Riverpod | Si `ChangeNotifier` deja de ser suficiente |
 | Navegación | GoRouter | Si la navegación lo requiere |
 | Persistencia | SQLite / Drift | M4 (historial de conversaciones) |
-| Streaming | Pendiente de contrato | M3 |
 
 La única dependencia Dart directa fuera del SDK es
 `material_ui: ^1.14.0` (resuelta a 1.14.0), añadida en M0 porque en
 Flutter 3.50.3 `package:flutter/material.dart` está deprecado en el
 SDK y la plantilla oficial usa `material_ui`.
 
-## Conectividad segura en M2
+## Conectividad de M2 e identidad de M3
 
-`ChatScreen` conserva un `PairingController`. El banner y la pantalla
-Workstation observan la misma etapa. `ChatController` sigue usando
-`MockInferenceProvider` sin acceso a la credencial de la workstation.
+`ChatScreen` conserva un `PairingController`. El banner y Workstation
+observan la misma etapa. El controlador de vinculación gestiona la
+credencial y expone `remote` para el chat real.
 
 1. **Confianza inicial.** CameraX y ZXing leen un QR de un uso. El usuario
    coteja dirección, puerto y huella completa con la consola. Android
@@ -86,13 +88,51 @@ Workstation observan la misma etapa. `ChatController` sigue usando
    con el mismo acceso. «Conectada» refleja la última comprobación.
    El controlador revalida en primer plano al recuperar la red o volver
    a la app. No hay sondeo continuo ni avisos remotos de revocación.
-5. **Recuperación.** Un 403 indica falta de permiso. Un 401 al leer
-   permite una renovación y una nueva comprobación. Si la autenticación
-   falla se conserva el vínculo para revisión. Un 429 impone la espera de
-   60 segundos. La desvinculación elimina la clave y el registro locales.
-   El propietario administra permisos y revocación en Core.
+5. **Recuperación.** La revalidación de las lecturas admite una renovación
+   acotada. Un 429 obliga a respetar la espera de Core. Si falla la
+   autenticación, el vínculo queda en revisión. La desvinculación elimina
+   las claves propias y el registro local. El propietario revoca en Core.
 
-El [cierre de M2](../reports/M2-CLOSE.md) detalla las cuatro operaciones
-LAN, las pruebas y el riesgo residual de los tokens Bearer. Antes de
-habilitar inferencia remota habrá que evaluar mTLS o prueba de posesión
-y contar con un contrato de Core que autorice esa función.
+En [LAN v2](../reports/M3-01.md) el alta añade una clave EC P-256 de firma
+en Android Keystore. Bouncy Castle 1.86 se usa para la CSR PKCS #10. Se
+coteja también el SHA-256 de la clave pública del dispositivo. Mobile verifica
+que la hoja emitida por Core corresponde a esa clave. Desde la activación,
+cada intercambio exige mTLS 1.3 con la hoja exacta y el token correspondiente.
+El acceso v2 no se degrada a v1. Cambiar de versión exige una nueva alta.
+
+## Conversación remota de M3
+
+`ChatController` conserva por separado la demostración y los turnos reales
+confirmados. `RemoteInferenceProvider` implementa `SessionInferenceProvider`
+y gestiona una sesión con un único turno en curso. Las
+[seis operaciones de inferencia](../reports/M3-02.md) usan LAN v2.
+
+1. **Descubrir y abrir.** `RemotePanel` muestra las ofertas que Core publica
+   para el dispositivo. El cliente abre la oferta seleccionada con los nueve
+   permisos requeridos y aplica los límites de la sesión. El presupuesto
+   por respuesta empieza en 32 tokens o el máximo admitido si es menor.
+   Core calcula el uso de contexto con el historial. Mobile envía solo el
+   mensaje nuevo y los parámetros del turno. El historial remoto visible
+   se reinicia cuando se confirma una nueva apertura.
+2. **Generar y confirmar.** Android entrega fragmentos con acuse local.
+   Dart separa el encuadre HTTP de los eventos SSE y verifica identidad
+   del turno, secuencia, contador y evento terminal. El borrador actualiza
+   su burbuja por separado. Solo tras la confirmación y el fin válido de
+   HTTP se añade una vez la pareja de mensaje y respuesta.
+3. **Detener y cerrar.** Un segundo intercambio mTLS permite cancelar
+   durante la espera o la generación. Un 202 deja la operación pendiente.
+   La respuesta de control o la consulta posterior debe confirmar la
+   cancelación y el cierre. El cierre explícito requiere un 204 sin cuerpo.
+   Si se pierde el acuse, se comprueba el estado. Cerrar el lector o perder
+   la sesión no acredita que el motor esté libre.
+4. **Recuperar.** Tras un corte se descarta el borrador y se consulta la
+   sesión con el mismo acceso cuando es posible. Ante un estado incompatible
+   o una respuesta confirmada sin texto verificable se informa de pérdida
+   de contexto. No se reenvía el mensaje ni se reconstruye la respuesta.
+   Renovar el acceso invalida las sesiones asociadas. Al suspender la app
+   se intenta cancelar o cerrar. Al volver se revalida el vínculo. Core
+   aplica vencimiento e inactividad sin depender de que Android avise al salir.
+
+La [campaña integrada](../reports/M3-03.md) documenta la apertura, los
+tres turnos, la cancelación, la interrupción y la liberación física.
+El alcance no incluye persistencia del historial ni acceso desde Internet.
