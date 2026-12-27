@@ -17,6 +17,10 @@ import 'package:castlearq_mobile/src/features/workstation/infrastructure/pairing
 import 'package:castlearq_mobile/src/features/settings/presentation/appearance_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../domain/message.dart';
+import '../domain/remote_inference.dart';
+import 'widgets/remote_panel.dart';
+
 /// Pantalla principal de chat. Posee y libera su [ChatController].
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -50,9 +54,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     unawaited(_pairing.start());
     _watchNetwork();
     _controller = ChatController(
+      remote: _pairing.remote,
       provider: widget.provider ?? MockInferenceProvider(),
     );
     _controller.addListener(_scrollToBottom);
+    _controller.draftRevision.addListener(_scrollToBottom);
   }
 
   void _watchNetwork() {
@@ -85,32 +91,152 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _stopWatching();
-    _pairing.dispose();
+    _controller.draftRevision.removeListener(_scrollToBottom);
     _controller.removeListener(_scrollToBottom);
     _controller.dispose();
+    _pairing.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
+  bool _follow = true;
+  bool _scheduled = false;
   void _scrollToBottom() {
-    if (!_scrollController.hasClients) {
-      return;
-    }
+    if (!_follow || _scheduled) return;
+    _scheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) {
-        return;
+      _scheduled = false;
+      if (!mounted || !_follow || !_scrollController.hasClients) return;
+      final position = _scrollController.position;
+      if (position.extentAfter > 0) {
+        _scrollController.jumpTo(position.maxScrollExtent);
       }
-      _scrollController.animateTo(
-        _scrollController.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
-      );
     });
+  }
+
+  Future<void> _mode() async {
+    FocusScope.of(context).unfocus();
+    final real = await showModalBottomSheet<bool>(
+      context: context,
+      useSafeArea: true,
+      builder: (sheet) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(
+                  'Modo de chat',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.offline_bolt_outlined),
+                title: const Text('Demostración local'),
+                subtitle: Text(
+                  _pairing.remote.holdsAccess
+                      ? 'Cierra la sesión real antes de cambiar de modo.'
+                      : 'Respuestas simuladas en este teléfono.',
+                ),
+                selected: !_controller.real,
+                enabled: !_pairing.remote.holdsAccess && !_controller.isSending,
+                onTap: () => Navigator.pop(sheet, false),
+              ),
+              ListTile(
+                leading: const Icon(Icons.desktop_windows_outlined),
+                title: const Text('Chat real'),
+                subtitle: const Text(
+                  'Envía los mensajes al modelo de tu workstation por LAN v2.',
+                ),
+                selected: _controller.real,
+                enabled: !_controller.isSending,
+                onTap: () => Navigator.pop(sheet, true),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || real == null) return;
+    _follow = true;
+    await _controller.selectMode(real);
+  }
+
+  Widget _messages(bool demo) {
+    final chat = _controller;
+    final messages = chat.conversation.messages;
+    final pending = chat.pending;
+    if (messages.isEmpty && pending == null) {
+      if (!chat.real) return const EmptyState();
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Text(
+            chat.canSend ? 'Escribe el primer mensaje de esta sesión.' : 'El chat real usa una sesión de Core. Los mensajes quedan en memoria mientras la app esté abierta.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+    return NotificationListener<ScrollUpdateNotification>(
+      onNotification: (event) {
+        if (event.dragDetails != null || !_follow) {
+          _follow = event.metrics.extentAfter < 36;
+        }
+        return false;
+      },
+      child: ListView.builder(
+        key: ValueKey((chat.real, chat.generation)),
+        controller: _scrollController,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        itemCount:
+            messages.length +
+            (pending != null
+                ? 2
+                : chat.isSending
+                ? 1
+                : 0),
+        itemBuilder: (context, index) {
+          if (index < messages.length) {
+            return MessageBubble(message: messages[index], isSimulated: demo);
+          }
+          if (pending == null) return const TypingIndicator();
+          if (index == messages.length) {
+            return MessageBubble(
+              message: pending,
+              isSimulated: false,
+              provisional: true,
+            );
+          }
+          return ValueListenableBuilder<int>(
+            valueListenable: chat.draftRevision,
+            builder: (_, _, _) {
+              final draft = chat.draft;
+              if (draft.isEmpty) return const SizedBox.shrink();
+              return MessageBubble(
+                isSimulated: false,
+                provisional: true,
+                message: Message(
+                  id: pending.id,
+                  role: MessageRole.assistant,
+                  text: draft,
+                  sentAt: pending.sentAt,
+                  status: MessageStatus.accepted,
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
   }
 
   void _openWorkstation(BuildContext context) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => HomeScreen(pairing: _pairing)),
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            HomeScreen(pairing: _pairing, realChat: _controller.real),
+      ),
     );
   }
 
@@ -127,8 +253,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Chat'),
+        title: ListenableBuilder(
+          listenable: _controller,
+          builder: (_, _) => Text(
+            _controller.real ? 'Chat real' : 'Chat',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.swap_horiz),
+            tooltip: 'Modo de chat',
+            onPressed: _mode,
+          ),
           IconButton(
             icon: const Icon(Icons.desktop_windows_outlined),
             tooltip: 'Workstation',
@@ -150,7 +288,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           return AnimatedBuilder(
             animation: _controller,
             builder: (context, _) {
-              final conversation = _controller.conversation;
+              final remote = _pairing.remote;
+              final canStop =
+                  remote.hasPendingTurn &&
+                  {
+                    RemoteStage.waiting,
+                    RemoteStage.generating,
+                    RemoteStage.interrupted,
+                  }.contains(remote.stage) &&
+                  _pairing.stage == PairingStage.connected;
               final isDemonstrationMode = _controller.isDemonstrationMode;
               return Column(
                 children: [
@@ -160,11 +306,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         : constraints.maxHeight * 0.4,
                     child: ListenableBuilder(
                       listenable: _pairing,
-                      builder: (_, _) => ConnectionBanner(
-                        stage: _pairing.stage,
-                        onOpen: () => _openWorkstation(context),
-                        isDemonstrationMode: isDemonstrationMode,
-                      ),
+                      builder: (_, _) => _controller.real
+                          ? RemotePanel(
+                              chat: _controller,
+                              pairing: _pairing,
+                              openWorkstation: () => _openWorkstation(context),
+                            )
+                          : ConnectionBanner(
+                              stage: _pairing.stage,
+                              onOpen: () => _openWorkstation(context),
+                              isDemonstrationMode: isDemonstrationMode,
+                            ),
                     ),
                   ),
                   if (_controller.errorMessage != null)
@@ -177,30 +329,25 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         onRetry: _controller.retry,
                       ),
                     ),
-                  Expanded(
-                    child: conversation.isEmpty
-                        ? const EmptyState()
-                        : ListView.builder(
-                            controller: _scrollController,
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            itemCount:
-                                conversation.messages.length +
-                                (_controller.isSending ? 1 : 0),
-                            itemBuilder: (context, index) {
-                              if (index < conversation.messages.length) {
-                                return MessageBubble(
-                                  message: conversation.messages[index],
-                                  isSimulated: isDemonstrationMode,
-                                );
-                              }
-                              return const TypingIndicator();
-                            },
-                          ),
-                  ),
+                  Expanded(child: _messages(isDemonstrationMode)),
                   Composer(
+                    key: ValueKey((
+                      _controller.real,
+                      _controller.generation,
+                      'composer',
+                    )),
+                    remoteReady: _controller.real && _controller.canSend,
+                    maxBytes: _controller.real
+                        ? remote.limits?.maxMessageBytes
+                        : null,
+                    onStop: canStop ? _controller.stop : null,
                     isSending: _controller.isSending,
                     isDemonstrationMode: isDemonstrationMode,
-                    onSend: _controller.send,
+                    onSend: (text) {
+                      if (_controller.real) FocusScope.of(context).unfocus();
+                      _follow = true;
+                      unawaited(_controller.send(text));
+                    },
                   ),
                 ],
               );

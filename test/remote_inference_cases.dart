@@ -56,7 +56,10 @@ class _Runtime extends _Transport implements StreamingLanTransport {
     );
   }
   int accessSeconds = 600;
-  final ref = _opaque();
+  String ref = _opaque();
+  String modelName = 'Oferta B';
+  Completer<Uint8List>? preparation;
+  int? generationLimit;
   String expiry = _date(550);
   Completer<Uint8List>? pendingControl;
   final actions = <String>[];
@@ -131,7 +134,7 @@ class _Runtime extends _Transport implements StreamingLanTransport {
             _wire(200, {
               'models': [
                 {
-                  'display_name': 'Oferta B',
+                  'display_name': modelName,
                   'model_ref': ref,
                   'limits': _limits,
                 },
@@ -140,6 +143,7 @@ class _Runtime extends _Transport implements StreamingLanTransport {
       case 'POST sessions':
         expect(r.timeout.inSeconds, 115);
         expect(_body(r), {'model_ref': ref});
+        if (preparation != null) return preparation!.future;
         return opening ??
             _wire(201, {
               'session_id': _sid,
@@ -181,6 +185,7 @@ class _Runtime extends _Transport implements StreamingLanTransport {
       unorderedEquals(['operation_id', 'prompt', 'max_tokens']),
     );
     final id = body['operation_id'] as String;
+    generationLimit = body['max_tokens'] as int;
     expect(
       id,
       matches(

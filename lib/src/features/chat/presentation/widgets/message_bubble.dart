@@ -6,10 +6,12 @@ class MessageBubble extends StatelessWidget {
     super.key,
     required this.message,
     required this.isSimulated,
+    this.provisional = false,
   });
 
   final Message message;
   final bool isSimulated;
+  final bool provisional;
 
   String get _time {
     final time = message.sentAt;
@@ -52,11 +54,17 @@ class MessageBubble extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (!isUser && isSimulated)
+                    if (provisional || !isUser)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 4),
                         child: Text(
-                          'Respuesta simulada',
+                          provisional
+                              ? (isUser
+                                    ? 'Mensaje pendiente'
+                                    : 'Respuesta provisional')
+                              : isSimulated
+                              ? 'Respuesta simulada'
+                              : 'Respuesta confirmada',
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: scheme.onSurfaceVariant,
                           ),

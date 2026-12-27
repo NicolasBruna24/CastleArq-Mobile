@@ -1,17 +1,24 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 
 /// Campo de composición. Posee y libera su [TextEditingController].
-/// Solo envía si hay contenido, no hay envío en curso y el modo
-/// demostración está activo.
+/// El chat remoto exige sesión lista y valida el tamaño en bytes UTF-8.
 class Composer extends StatefulWidget {
   const Composer({
     super.key,
     required this.isSending,
     required this.isDemonstrationMode,
     required this.onSend,
+    this.remoteReady = false,
+    this.maxBytes,
+    this.onStop,
   });
 
   final bool isSending;
+  final bool remoteReady;
+  final int? maxBytes;
+  final VoidCallback? onStop;
   final bool isDemonstrationMode;
   final ValueChanged<String> onSend;
 
@@ -39,8 +46,16 @@ class _ComposerState extends State<Composer> {
     setState(() {});
   }
 
+  bool get _tooLong {
+    final limit = widget.maxBytes;
+    if (limit == null) return false;
+    final text = _controller.text.trim();
+    return text.length > limit || utf8.encode(text).length > limit;
+  }
+
   bool get _canSend =>
-      widget.isDemonstrationMode &&
+      (widget.isDemonstrationMode || widget.remoteReady) &&
+      !_tooLong &&
       !widget.isSending &&
       _controller.text.trim().isNotEmpty;
 
@@ -69,25 +84,36 @@ class _ComposerState extends State<Composer> {
                 height: 56,
                 child: TextField(
                   controller: _controller,
+                  enabled: widget.isDemonstrationMode || widget.remoteReady,
                   minLines: 1,
                   maxLines: 4,
                   keyboardType: TextInputType.multiline,
                   textInputAction: TextInputAction.send,
                   onSubmitted: (_) => _submit(),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
+                    errorText: _tooLong
+                        ? 'Máximo ${widget.maxBytes} bytes'
+                        : null,
                     hintText: 'Escribe un mensaje…',
-                    border: OutlineInputBorder(),
+                    border: const OutlineInputBorder(),
                   ),
                 ),
               ),
             ),
             const SizedBox(width: 8),
-            FilledButton.icon(
-              onPressed: _canSend ? _submit : null,
-              icon: const Icon(Icons.send),
-              label: const Text('Enviar'),
-              style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-            ),
+            if (widget.onStop != null)
+              FilledButton.icon(
+                onPressed: widget.onStop,
+                icon: const Icon(Icons.stop),
+                label: const Text('Detener'),
+              )
+            else
+              FilledButton.icon(
+                onPressed: _canSend ? _submit : null,
+                icon: const Icon(Icons.send),
+                label: const Text('Enviar'),
+                style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+              ),
           ],
         ),
       ),

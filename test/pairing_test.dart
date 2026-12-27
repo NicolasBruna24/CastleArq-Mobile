@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io' show Platform, Process;
 import 'dart:math';
 
+import 'package:castlearq_mobile/src/features/chat/infrastructure/mock_inference_provider.dart';
 import 'package:castlearq_mobile/src/features/chat/domain/inference_provider.dart';
 import 'package:castlearq_mobile/src/features/chat/domain/remote_inference.dart';
 import 'package:castlearq_mobile/src/features/workstation/infrastructure/android_lan_transport.dart';
@@ -17,6 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 part 'remote_inference_cases.dart';
+part 'real_chat_cases.dart';
 
 String _opaque() {
   final random = Random.secure();
@@ -214,6 +216,7 @@ class _Transport implements CancellableLanTransport {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   _remoteCases();
+  _realChatCases();
   late _Platform platform;
   late _Transport transport;
   late PairingController flow;

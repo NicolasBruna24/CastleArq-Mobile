@@ -5,8 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import 'workstation_status.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.pairing});
+  const HomeScreen({super.key, required this.pairing, this.realChat = false});
   final PairingController pairing;
+  final bool realChat;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -234,7 +235,9 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
         Text(
-          'Modo demostración local. El chat genera respuestas simuladas y no envía mensajes a Core.',
+          widget.realChat
+              ? "Modo real. Los mensajes se envían a Core en una sesión abierta."
+              : 'Modo demostración local. El chat genera respuestas simuladas y no envía mensajes a Core.',
           style: theme.textTheme.bodySmall,
         ),
       ],

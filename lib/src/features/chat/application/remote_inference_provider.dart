@@ -54,6 +54,7 @@ final class RemoteInferenceProvider implements SessionInferenceProvider {
   Timer? _idle, _expiry;
   bool _idleElapsed = false;
   bool _retiring = false;
+  bool get hasPendingTurn => _turn != null;
   bool get holdsAccess =>
       _session != null ||
       _stage == RemoteStage.preparing ||
