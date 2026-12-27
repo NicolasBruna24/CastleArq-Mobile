@@ -1,8 +1,13 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../../chat/domain/remote_inference.dart';
+
 part 'lan_models.dart';
+part 'lan_inference.dart';
+part 'lan_sse.dart';
 part 'lan_http.dart';
 part 'pairing_record.dart';
 
@@ -13,6 +18,12 @@ abstract interface class LanTransport {
 
 abstract interface class CancellableLanTransport implements LanTransport {
   Future<void> cancel();
+}
+
+abstract interface class StreamingLanTransport
+    implements CancellableLanTransport {
+  Future<void> stream(LanRequest request, void Function(Uint8List) receive);
+  Future<void> abortStream();
 }
 
 enum LanFailure {

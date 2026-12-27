@@ -17,7 +17,8 @@ import javax.net.ssl.SSLException
 
 internal class LanChannel(
     private val connectivity: ConnectivityManager?,
-    private val credentials: CredentialChannel
+    private val credentials: CredentialChannel,
+    private val fragments: LanFragments? = null
 ) :
     MethodChannel.MethodCallHandler {
     private var active: Pair<Long, Socket>? = null
@@ -69,10 +70,25 @@ internal class LanChannel(
         val expiry = requireNotNull(call.argument<Long>("expiresAt"))
         val deadline = requireNotNull(call.argument<Long>("deadline"))
         val approval = requireNotNull(call.argument<Boolean>("approval"))
-        require(port in 1024..65535 && request.size in 1..12288)
-        val line = String(request, Charsets.US_ASCII).substringBefore("\r\n")
-        val route = Regex("""(POST /lan/v[12]/(pairings|connections)|GET /lan/v[12]/(status|capabilities)) HTTP/1\.1""")
-        require(route.matches(line) && approval == line.contains("/pairings "))
+        require(port in 1024..65535 && request.size in 1..24576)
+        val line = String(request, 0, minOf(request.size, 1024), Charsets.US_ASCII).substringBefore("\r\n")
+        val sid = "[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}"
+        val sessions = "/lan/v2/sessions"
+        require(line.endsWith(" HTTP/1.1"))
+        val route = line.removeSuffix(" HTTP/1.1")
+        val stream = route.matches(Regex("POST $sessions/$sid/turns/stream"))
+        require(stream == (fragments != null) && approval == route.endsWith("/pairings"))
+        val budget = when {
+            stream -> 255000
+            route == "POST $sessions" -> 105000
+            route.matches(Regex("DELETE $sessions/$sid")) -> 27000
+            route.matches(Regex("POST $sessions/$sid/cancel")) -> 15000
+            route.matches(Regex("GET $sessions/$sid")) || route == "GET /lan/v2/models" -> 15000
+            route.matches(Regex("POST /lan/v[12]/(pairings|connections)")) -> if (approval) 75000 else 15000
+            route.matches(Regex("GET /lan/v[12]/(status|capabilities)")) -> 15000
+            else -> throw IllegalArgumentException()
+        }
+        require(stream || request.size <= 12288)
         val mutual = line.contains("/lan/v2/") && !approval
         require(mutual == call.hasArgument("alias"))
         val client = if (mutual) credentials.forExchange(call) else null
@@ -103,7 +119,7 @@ internal class LanChannel(
             raw.connect(InetSocketAddress(target, port), remaining(6000))
             if (raw.localAddress != source.address) throw IOException()
             return LanTls.exchange(raw, ip, port, der, pin, request, expiry,
-                remaining(if (approval) 75000 else 15000), client) { socket ->
+                remaining(budget), client, fragments?.sink(id)) { socket ->
                 SSLSockets.setUseSessionTickets(socket, false)
             }
         }

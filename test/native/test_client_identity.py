@@ -80,7 +80,7 @@ def exercise(work, probe):
     material = work / "server.pem"
     material.write_bytes(certificate(server.public_key(), signer, False, "ok").public_bytes(PEM)
                          + server.private_bytes(PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-    for mode in ("mutual", "missing", "anonymous"):
+    for mode in ("mutual", "incremental", "missing", "anonymous"):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = context.maximum_version = ssl.TLSVersion.TLSv1_3
         context.load_cert_chain(material)
@@ -96,12 +96,15 @@ def exercise(work, probe):
             raw, _ = listener.accept()
             raw.settimeout(8)
             with context.wrap_socket(raw, server_side=True) as tls:
-                assert tls.getpeercert(binary_form=True) == (good if mode == "mutual" else None)
+                assert tls.getpeercert(binary_form=True) == (good if mode in ("mutual", "incremental") else None)
                 if mode == "missing":
                     assert not tls.recv(1)
                 else:
                     assert tls.recv(1) == b"*"
                     tls.sendall(b"+")
+                    if mode == "incremental":
+                        assert receive() == "fragment"
+                        tls.sendall(b"x" * 32768)
             assert receive() == mode
             print(mode, "OK")
     assert receive() == "cleanup"

@@ -70,13 +70,23 @@ public final class ClientProbe {
         }
         System.out.println("validated");
         if (args.length == 1 && args[0].equals("validate")) return;
-        for (String mode : new String[]{"mutual", "missing", "anonymous"}) {
+        for (String mode : new String[]{"mutual", "incremental", "missing", "anonymous"}) {
             int port = Integer.parseInt(in.readLine());
             var client = mode.equals("anonymous") ? null : new ClientIdentity(keys, ALIAS, good, id, expiry, ca);
             try (Socket raw = new Socket(InetAddress.getByAddress(new byte[]{127,0,0,1}), port)) {
+                int[] received = {0};
+                LanTls.FragmentSink sink = mode.equals("incremental") ? bytes -> {
+                    check(bytes.length > 0 && bytes.length <= 8192);
+                    if (received[0] == 0) {
+                        check(Arrays.equals(bytes, new byte[]{43}));
+                        System.out.println("fragment");
+                    }
+                    received[0] += bytes.length;
+                } : null;
                 byte[] result = LanTls.exchange(raw, "192.168.247.23", port, der, LanTls.fingerprint(der),
-                        new byte[]{42}, expiry, 6000, client, socket -> {});
-                check(!mode.equals("missing") && Arrays.equals(result, new byte[]{43}));
+                        new byte[]{42}, expiry, 6000, client, sink, socket -> {});
+                if (sink != null) check(received[0] == 32769 && result.length == 0);
+                else check(!mode.equals("missing") && Arrays.equals(result, new byte[]{43}));
             } catch (CertificateException e) {
                 if (!mode.equals("missing")) throw e;
             }

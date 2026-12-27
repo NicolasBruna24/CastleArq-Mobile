@@ -4,34 +4,92 @@ import 'package:flutter/services.dart';
 
 import 'lan_client.dart';
 
-final class AndroidLanTransport implements CancellableLanTransport {
+final class AndroidLanTransport implements StreamingLanTransport {
   static Stream<bool> get networkChanges {
     if (!Platform.isAndroid) return const Stream.empty();
     const events = EventChannel('dev.nicobrunaf.castlearq_mobile/network');
     return events.receiveBroadcastStream().cast<bool>();
   }
 
+  static const _base = 'dev.nicobrunaf.castlearq_mobile';
+  static const _channel = MethodChannel('$_base/lan');
+  static const _stream = MethodChannel('$_base/lan_stream');
+  static const _fragments = MethodChannel('$_base/lan_fragments');
+  static const _controls = MethodChannel('$_base/pairing');
   static int _nextId = DateTime.now().microsecondsSinceEpoch;
-  int? _active;
+  static int? _reader;
+  int? _active, _ownReader;
 
   @override
   Future<void> cancel() async {
-    final id = _active;
-    if (id == null) return;
-    const controls = MethodChannel('dev.nicobrunaf.castlearq_mobile/pairing');
-    await controls.invokeMethod<void>('cancel', id);
+    if (_active != null) await _controls.invokeMethod<void>('cancel', _active);
   }
 
-  static const _channel = MethodChannel('dev.nicobrunaf.castlearq_mobile/lan');
+  @override
+  Future<void> abortStream() async {
+    if (_ownReader != null) {
+      await _controls.invokeMethod<void>('abortStream', _ownReader);
+    }
+  }
 
   @override
   Future<Uint8List> exchange(LanRequest request) async {
-    final station = request.workstation;
     if (_active != null) throw const LanException(LanFailure.busy);
-    _active = ++_nextId;
+    final id = ++_nextId;
+    _active = id;
     try {
-      final response = await _channel.invokeMethod<Uint8List>('exchange', {
-        'id': _active,
+      return await _invoke(_channel, id, request);
+    } finally {
+      _active = null;
+    }
+  }
+
+  @override
+  Future<void> stream(
+    LanRequest request,
+    void Function(Uint8List) receive,
+  ) async {
+    if (_reader != null) throw const LanException(LanFailure.busy);
+    final id = ++_nextId;
+    _reader = _ownReader = id;
+    LanException? rejected;
+    _fragments.setMethodCallHandler((call) async {
+      if (_reader != id || call.method != 'bytes' || rejected != null) {
+        return false;
+      }
+      if (call.arguments case [int owner, Uint8List bytes]
+          when owner == id && bytes.isNotEmpty && bytes.length <= 8192) {
+        try {
+          receive(bytes);
+          return true;
+        } on LanException catch (e) {
+          rejected = e;
+        } catch (_) {
+          rejected = const LanException(LanFailure.protocol);
+        }
+      }
+      return false;
+    });
+    try {
+      await _invoke(_stream, id, request);
+      if (rejected != null) throw rejected!;
+    } on LanException catch (e) {
+      throw rejected ?? e;
+    } finally {
+      _fragments.setMethodCallHandler(null);
+      _reader = _ownReader = null;
+    }
+  }
+
+  Future<Uint8List> _invoke(
+    MethodChannel channel,
+    int id,
+    LanRequest request,
+  ) async {
+    final station = request.workstation;
+    try {
+      final response = await channel.invokeMethod<Uint8List>('exchange', {
+        'id': id,
         'ip': station.endpoint.ip,
         'port': station.endpoint.port,
         'serverId': station.serverId,
@@ -53,8 +111,6 @@ final class AndroidLanTransport implements CancellableLanTransport {
           orElse: () => LanFailure.disconnected,
         ),
       );
-    } finally {
-      _active = null;
     }
   }
 }

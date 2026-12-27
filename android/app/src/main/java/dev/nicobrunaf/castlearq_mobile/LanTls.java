@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocket;
@@ -140,12 +141,33 @@ final class LanTls {
         return response.toByteArray();
     }
 
+    interface FragmentSink { void accept(byte[] bytes) throws IOException; }
+
+    private static void drain(InputStream input, FragmentSink sink) throws IOException {
+        // Un MiB de SSE más encuadre, incluso con chunks de un solo byte.
+        int remaining = 8192 + 6 * 1024 * 1024 + 5;
+        byte[] buffer = new byte[8192];
+        int count;
+        while ((count = input.read(buffer)) != -1) {
+            remaining -= count;
+            if (remaining < 0) throw new TooLarge();
+            sink.accept(Arrays.copyOf(buffer, count));
+        }
+    }
+
     interface SocketPolicy { void configure(SSLSocket socket); }
 
     /** Recibe un TCP conectado. El plazo absoluto cubre también escritura y goteo. */
     static byte[] exchange(Socket raw, String ip, int port, byte[] der, String pin,
                            byte[] request, long expiresAt, int timeoutMs,
                            ClientIdentity client, SocketPolicy policy)
+            throws GeneralSecurityException, IOException {
+        return exchange(raw, ip, port, der, pin, request, expiresAt, timeoutMs, client, null, policy);
+    }
+
+    static byte[] exchange(Socket raw, String ip, int port, byte[] der, String pin,
+                           byte[] request, long expiresAt, int timeoutMs, ClientIdentity client,
+                           FragmentSink sink, SocketPolicy policy)
             throws GeneralSecurityException, IOException {
         ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
         AtomicBoolean timedOut = new AtomicBoolean();
@@ -154,6 +176,7 @@ final class LanTls {
                 timedOut.set(true);
                 try { raw.close(); } catch (IOException ignored) {}
             }, timeoutMs, TimeUnit.MILLISECONDS);
+            require(sink == null || client != null);
             X509Certificate ca = root(der, pin);
             try (SSLSocket tls = (SSLSocket) context(ca, client).getSocketFactory()
                     .createSocket(owned, ip, port, true)) {
@@ -166,7 +189,15 @@ final class LanTls {
                 if (System.currentTimeMillis() >= expiresAt) throw new Expired();
                 tls.getOutputStream().write(request);
                 tls.getOutputStream().flush();
-                return read(tls.getInputStream());
+                if (sink == null) return read(tls.getInputStream());
+                try {
+                    drain(tls.getInputStream(), sink);
+                } catch (SSLException interrupted) {
+                    // Tras verificar ambos extremos y enviar el turno, un corte
+                    // TLS requiere consultar la operación en otro socket mTLS.
+                    throw new IOException(interrupted);
+                }
+                return new byte[0];
             }
         } finally {
             timer.shutdownNow();

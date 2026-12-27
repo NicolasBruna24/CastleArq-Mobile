@@ -3,6 +3,8 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import '../../chat/application/remote_inference_provider.dart';
+import '../../chat/domain/remote_inference.dart';
 import '../infrastructure/lan_client.dart';
 import '../infrastructure/pairing_platform.dart';
 import 'availability.dart';
@@ -39,6 +41,30 @@ final class PairingController extends ChangeNotifier {
 
   final PairingPlatform _platform;
   final LanBudget _budget;
+  late final remote = RemoteInferenceProvider(
+    onRateLimit: _budget.pause,
+    canStart: () => _foreground && _verified && hasAccess,
+    onInvalidAccess: (reason) {
+      if (_disposed) return;
+      ++_epoch;
+      _accessTimer?.cancel();
+      _access = null;
+      if (reason == RemoteProblem.identity) {
+        _networkFailure(const LanException(LanFailure.identity));
+      } else {
+        _show(_saved, 'Acceso no válido. Vuelve a comprobar el vínculo.');
+      }
+    },
+  );
+  Future<void>? _backgroundCleanup;
+
+  /// Acción deliberada. Un acceso nuevo invalida incluso una sesión en reposo.
+  Future<void> replaceAccess() async {
+    if (!canReconnect || remote.busy) return;
+    _dropAccess();
+    await reconnect();
+  }
+
   Availability? _availability;
   Availability? get availability => _availability;
   bool _foreground = true;
@@ -117,7 +143,8 @@ final class PairingController extends ChangeNotifier {
     _invitationTimer?.cancel();
   }
 
-  void _dropAccess() {
+  void _dropAccess([RemoteProblem reason = RemoteProblem.accessReplaced]) {
+    remote.invalidate(reason);
     _accessTimer?.cancel();
     _access = null;
   }
@@ -328,7 +355,7 @@ final class PairingController extends ChangeNotifier {
   Future<void> reconnect() => _revalidate(renewal: false);
 
   Future<void> _revalidate({required bool renewal}) async {
-    if (_disposed || !canReconnect) return;
+    if (_disposed || !canReconnect || remote.busy) return;
     _recovery?.cancel();
     if (!renewal) _renewed = false;
     final id = ++_epoch;
@@ -353,6 +380,13 @@ final class PairingController extends ChangeNotifier {
       if (record.device.certificate != null) {
         await _platform.verifyClient(record);
         if (!_current(id)) return;
+      }
+      await remote.recover();
+      if (!_current(id)) return;
+      if (remote.stage == RemoteStage.interrupted ||
+          remote.stage == RemoteStage.cancelling) {
+        _show(PairingStage.unavailable, 'Sesión pendiente de conciliación.');
+        return;
       }
       await _connect(record, id);
     } catch (e) {
@@ -410,6 +444,7 @@ final class PairingController extends ChangeNotifier {
               ? 26
               : grants.requestsPerMinute;
         }
+        remote.bind(client, access, grants?.capabilities ?? const []);
         _accessTimer = Timer(
           access.expiresAt.difference(DateTime.now()),
           _accessExpired,
@@ -448,8 +483,12 @@ final class PairingController extends ChangeNotifier {
 
   void _accessExpired() {
     if (_disposed) return;
-    final renew = stage == PairingStage.connected && !_renewed && _foreground;
-    _dropAccess();
+    final renew =
+        stage == PairingStage.connected &&
+        !_renewed &&
+        _foreground &&
+        !remote.holdsAccess;
+    _dropAccess(RemoteProblem.expired);
     if (!_verified) return;
     _show(_saved, 'El acceso temporal venció. Vuelve a comprobar la conexión.');
     // A lo sumo una renovación por actividad del usuario, nunca sondeo.
@@ -462,6 +501,11 @@ final class PairingController extends ChangeNotifier {
   void suspend() {
     if (_disposed || !_foreground) return;
     _foreground = false;
+    if (remote.stage == RemoteStage.preparing ||
+        remote.stage == RemoteStage.discovering) {
+      unawaited(_abort());
+    }
+    _backgroundCleanup = remote.suspend();
     _recovery?.cancel();
     if (canCancel) cancel();
     if (_verified) _show(_saved);
@@ -469,6 +513,8 @@ final class PairingController extends ChangeNotifier {
 
   Future<void> resume() async {
     if (_disposed || _foreground) return;
+    await _backgroundCleanup;
+    if (_disposed) return;
     _foreground = true;
     if (stage == PairingStage.linked || stage == PairingStage.unavailable) {
       await reconnect();
@@ -489,7 +535,11 @@ final class PairingController extends ChangeNotifier {
         return;
       }
       ++_epoch;
-      _dropAccess();
+      if (remote.holdsAccess) {
+        remote.offline();
+      } else {
+        _dropAccess();
+      }
       unawaited(_abort());
       _show(
         PairingStage.unavailable,
@@ -621,6 +671,7 @@ final class PairingController extends ChangeNotifier {
     _disposed = true;
     unawaited(_abort());
     _forgetMemory();
+    remote.dispose();
     _rateTimer?.cancel();
     super.dispose();
   }
