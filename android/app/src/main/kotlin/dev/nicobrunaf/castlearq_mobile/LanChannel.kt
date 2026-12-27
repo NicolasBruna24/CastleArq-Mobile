@@ -1,6 +1,7 @@
 package dev.nicobrunaf.castlearq_mobile
 
 import android.net.ConnectivityManager
+import android.net.ssl.SSLSockets
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.IOException
@@ -14,7 +15,10 @@ import java.nio.ByteBuffer
 import java.security.GeneralSecurityException
 import javax.net.ssl.SSLException
 
-internal class LanChannel(private val connectivity: ConnectivityManager?) :
+internal class LanChannel(
+    private val connectivity: ConnectivityManager?,
+    private val credentials: CredentialChannel
+) :
     MethodChannel.MethodCallHandler {
     private var active: Pair<Long, Socket>? = null
     private var cancelledThrough = -1L
@@ -40,6 +44,8 @@ internal class LanChannel(private val connectivity: ConnectivityManager?) :
             "expired"
         } catch (_: LanTls.TooLarge) {
             "tooLarge"
+        } catch (_: CredentialChannel.StorageFailure) {
+            "storage"
         } catch (_: GeneralSecurityException) {
             "identity"
         } catch (_: SSLException) {
@@ -64,6 +70,12 @@ internal class LanChannel(private val connectivity: ConnectivityManager?) :
         val deadline = requireNotNull(call.argument<Long>("deadline"))
         val approval = requireNotNull(call.argument<Boolean>("approval"))
         require(port in 1024..65535 && request.size in 1..12288)
+        val line = String(request, Charsets.US_ASCII).substringBefore("\r\n")
+        val route = Regex("""(POST /lan/v[12]/(pairings|connections)|GET /lan/v[12]/(status|capabilities)) HTTP/1\.1""")
+        require(route.matches(line) && approval == line.contains("/pairings "))
+        val mutual = line.contains("/lan/v2/") && !approval
+        require(mutual == call.hasArgument("alias"))
+        val client = if (mutual) credentials.forExchange(call) else null
         val octets = ip.split('.')
         require(octets.size == 4)
         val target = InetAddress.getByAddress(ByteArray(4) { octets[it].toInt().toByte() })
@@ -91,7 +103,9 @@ internal class LanChannel(private val connectivity: ConnectivityManager?) :
             raw.connect(InetSocketAddress(target, port), remaining(6000))
             if (raw.localAddress != source.address) throw IOException()
             return LanTls.exchange(raw, ip, port, der, pin, request, expiry,
-                remaining(if (approval) 75000 else 15000))
+                remaining(if (approval) 75000 else 15000), client) { socket ->
+                SSLSockets.setUseSessionTickets(socket, false)
+            }
         }
     }
 

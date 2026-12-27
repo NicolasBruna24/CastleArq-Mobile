@@ -21,7 +21,7 @@ public final class LanTlsProbe {
         try {
             byte[] result = LanTls.exchange(tcp, "192.168.247.23", port, ca, args[2],
                     new byte[]{42}, scenario.equals("expiredRequest") ? 0 : Long.MAX_VALUE,
-                    scenario.equals("timeout") ? 1800 : 6000);
+                    scenario.equals("timeout") ? 1800 : 6000, null, socket -> {});
             if (result.length == 0) outcome = "disconnect";
             else if (Arrays.equals(result, new byte[]{43})) outcome = "ok";
             else throw new AssertionError();

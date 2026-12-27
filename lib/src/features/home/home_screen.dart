@@ -113,6 +113,12 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ],
                   ),
+                  if (pairing.version case final version?)
+                    Text(
+                      pairing.deviceId == null
+                          ? 'Invitación LAN v$version'
+                          : 'Vínculo LAN v$version',
+                    ),
                   if (endpoint != null)
                     Text(
                       '${endpoint.ip}:${endpoint.port}',
@@ -127,7 +133,7 @@ class _HomeScreenState extends State<HomeScreen> {
         if (scan) ...[
           if (stage != PairingStage.unsupported)
             const Text(
-              'En la consola de Core, genera una invitación con INVITE. Escanea el QR antes de que expire.',
+              'En la consola de Core, genera una invitación con INVITE V2 o usa INVITE para v1. Escanea el QR antes de que expire.',
             ),
           FilledButton.icon(
             icon: const Icon(Icons.qr_code_scanner),
@@ -146,9 +152,24 @@ class _HomeScreenState extends State<HomeScreen> {
               style: theme.textTheme.headlineMedium,
             ),
           ),
-          const Text(
-            'El propietario debe comparar este código y la huella completa antes de aprobar en Core. Si no coinciden, cancela.',
-          ),
+          if (pairing.spki case final spki?) ...[
+            const Text(
+              'Compara el código, la huella de la CA y la de la clave del teléfono con el propietario antes de aprobar en Core. Si difieren, cancela.',
+            ),
+            Text(
+              'Clave del teléfono · SHA-256 SPKI',
+              style: theme.textTheme.titleSmall,
+            ),
+            Text(
+              spki,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontFamily: 'monospace',
+              ),
+            ),
+          ] else
+            const Text(
+              'El propietario debe comparar este código y la huella completa antes de aprobar en Core. Si no coinciden, cancela.',
+            ),
         ],
         if (pairing.availability case final check?) _Permissions(check),
         if (pairing.canCancel && !checking)
@@ -198,6 +219,10 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ],
         if (pairing.canUnlink) ...[
+          if (pairing.version == 1)
+            const Text(
+              'Para pasar a v2 revisa la baja con el propietario, desvincula y escanea una nueva invitación INVITE V2.',
+            ),
           const Divider(),
           OutlinedButton.icon(
             onPressed: _unlink,

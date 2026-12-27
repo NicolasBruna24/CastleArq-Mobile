@@ -34,17 +34,22 @@ final class LanEndpoint {
 }
 
 final class Workstation {
-  Workstation(this.endpoint, Uint8List caDer)
+  Workstation(this.endpoint, Uint8List caDer, {this.version = 1})
     : caDer = Uint8List.fromList(caDer).asUnmodifiableView() {
-    if (caDer.isEmpty || caDer.length > 4096) throw _configuration;
+    if ((version != 1 && version != 2) ||
+        caDer.isEmpty ||
+        caDer.length > 4096) {
+      throw _configuration;
+    }
   }
 
+  final int version;
   final LanEndpoint endpoint;
   final Uint8List caDer;
   String get serverId => endpoint.serverId;
 }
 
-/// Solo decodifica el sobre LAN v1. La verificación criptográfica del DER
+/// Decodifica el sobre LAN v1 o v2. La verificación criptográfica del DER
 /// frente a la huella confirmada ocurre en cada intercambio, antes del HTTP.
 final class LanInvitation {
   LanInvitation._(this.workstation, this._secret, this.expiresAt);
@@ -64,30 +69,22 @@ final class LanInvitation {
       'expires_at',
     });
     if (data['version'] is! int ||
-        data['version'] != 1 ||
+        !const {1, 2}.contains(data['version']) ||
         data['port'] is! int ||
         data['port'] != confirmed.port ||
         data['ip'] != confirmed.ip ||
         data['server_id'] != confirmed.serverId) {
       throw _configuration;
     }
-    final encoded = data['ca_der'];
-    if (encoded is! String || !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(encoded)) {
-      throw _configuration;
-    }
-    try {
-      final der = base64Url.decode(base64Url.normalize(encoded));
-      if (base64Url.encode(der).replaceAll('=', '') != encoded) {
-        throw _configuration;
-      }
-      return LanInvitation._(
-        Workstation(confirmed, der),
-        _token(data['invitation']),
-        _expiry(data),
-      );
-    } on FormatException {
-      throw _configuration;
-    }
+    return LanInvitation._(
+      Workstation(
+        confirmed,
+        _der(data['ca_der']),
+        version: data['version'] as int,
+      ),
+      _token(data['invitation']),
+      _expiry(data),
+    );
   }
 
   final Workstation workstation;
@@ -95,38 +92,136 @@ final class LanInvitation {
   final DateTime expiresAt;
 }
 
+String _encodeDer(Uint8List value) =>
+    base64Url.encode(value).replaceAll('=', '');
+
+Uint8List _der(Object? encoded) {
+  if (encoded is! String || !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(encoded)) {
+    throw _protocol;
+  }
+  try {
+    final bytes = base64Url.decode(base64Url.normalize(encoded));
+    if (bytes.length > 4096 || _encodeDer(bytes) != encoded) throw _protocol;
+    return bytes.asUnmodifiableView();
+  } on FormatException {
+    throw _protocol;
+  }
+}
+
+String _alias(Object? value) {
+  if (value is! String ||
+      !RegExp(
+        r'^castlearq\.lan\.client\.v2\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+      ).hasMatch(value)) {
+    throw _protocol;
+  }
+  return value;
+}
+
+/// Solo datos públicos de la solicitud. La referencia privada queda en Android.
+final class Enrollment {
+  Enrollment(String alias, Uint8List csr, this.spki)
+    : alias = _alias(alias),
+      _csr = _encodeDer(csr) {
+    if (csr.isEmpty ||
+        csr.length > 2048 ||
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(spki)) {
+      throw _configuration;
+    }
+  }
+  final String alias;
+  final String _csr;
+  final String spki;
+}
+
+final class ClientCertificate {
+  const ClientCertificate._(
+    this.alias,
+    this.der,
+    this.deviceId,
+    this.expiresAt,
+  );
+  final String alias;
+  final Uint8List der;
+  final String deviceId;
+  final DateTime expiresAt;
+
+  Map<String, Object> get arguments => {
+    'alias': alias,
+    'leaf': der,
+    'deviceId': deviceId,
+    'deviceExpiry': expiresAt.millisecondsSinceEpoch,
+  };
+}
+
 sealed class _Credential {
-  const _Credential(this.serverId, this.deviceId, this._secret, this.expiresAt);
-  final String serverId;
+  const _Credential(
+    this._station,
+    this.deviceId,
+    this._secret,
+    this.expiresAt,
+    this.certificate,
+  );
+  final Workstation _station;
+  String get serverId => _station.serverId;
   final String deviceId;
   final String _secret;
   final DateTime expiresAt;
+  final ClientCertificate? certificate;
+
+  bool _matches(Workstation station) =>
+      station.version == _station.version &&
+      (station.version == 2) == (certificate != null) &&
+      station.serverId == serverId &&
+      station.endpoint.origin == _station.endpoint.origin;
 }
 
 final class DeviceCredential extends _Credential {
-  const DeviceCredential._(
-    super.serverId,
-    super.deviceId,
-    super.secret,
-    super.expiresAt,
-  );
+  DeviceCredential._(
+    Workstation station,
+    _Json data,
+    String? alias,
+    DateTime expiry,
+  ) : super(
+        station,
+        _device(data),
+        _token(data['device_token']),
+        expiry,
+        alias == null
+            ? null
+            : ClientCertificate._(
+                alias,
+                _der(data['client_cert_der']),
+                _device(data),
+                expiry,
+              ),
+      );
   String get deviceToken => _secret;
 }
 
 final class LanAccess extends _Credential {
-  const LanAccess._(
-    super.serverId,
-    super.deviceId,
-    super.secret,
-    super.expiresAt,
-  );
+  // La respuesta de capacidades debe repetir la fecha original, incluso
+  // si el límite local de 900 s se alcanza antes por desfase de relojes.
+  final DateTime _serverExpiry;
+  LanAccess._(
+    DeviceCredential device,
+    String token,
+    DateTime expiry,
+    this._serverExpiry,
+  ) : super(
+        device._station,
+        device.deviceId,
+        token,
+        expiry,
+        device.certificate,
+      );
   String get accessToken => _secret;
 }
 
 final class LanStatus {
-  const LanStatus._(this.serverId);
+  const LanStatus._(this.serverId, this.apiVersion);
   final String serverId;
-  int get apiVersion => 1;
+  final int apiVersion;
   String get status => 'ready';
 }
 
@@ -193,7 +288,7 @@ void _checkExpiry(DateTime expires) {
   }
 }
 
-DateTime _expiry(_Json data) {
+DateTime _expiry(_Json data, {bool check = true}) {
   final text = data['expires_at'];
   if (text is! String ||
       !RegExp(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$').hasMatch(text)) {
@@ -204,6 +299,46 @@ DateTime _expiry(_Json data) {
       date.toIso8601String() != text.replaceFirst('Z', '.000Z')) {
     throw _protocol;
   }
-  _checkExpiry(date);
+  if (check) _checkExpiry(date);
   return date;
+}
+
+/// Solo reconoce concesiones. Ningún permiso añade rutas al transporte.
+List<String> _permissions(Object? values, int version) {
+  const reads = {'capabilities.read', 'status.read'};
+  const all = {
+    ...reads,
+    'models.read',
+    'sessions.close',
+    'sessions.create',
+    'sessions.read',
+    'turns.cancel',
+    'turns.generate',
+    'turns.stream',
+  };
+  final allowed = version == 1 ? reads : all;
+  if (values is! List || !values.contains('capabilities.read')) throw _protocol;
+  final grants = <String>[];
+  for (final value in values) {
+    if (value is! String ||
+        !allowed.contains(value) ||
+        (grants.isNotEmpty && grants.last.compareTo(value) >= 0)) {
+      throw _protocol;
+    }
+    grants.add(value);
+  }
+  if (grants.any((v) => !reads.contains(v)) &&
+      (!grants.contains('status.read') || !grants.contains('models.read'))) {
+    throw _protocol;
+  }
+  if (grants.contains('sessions.create') &&
+      (!grants.contains('sessions.read') ||
+          !grants.contains('sessions.close'))) {
+    throw _protocol;
+  }
+  if (grants.any((v) => v.startsWith('turns.')) &&
+      grants.length != all.length) {
+    throw _protocol;
+  }
+  return List.unmodifiable(grants);
 }

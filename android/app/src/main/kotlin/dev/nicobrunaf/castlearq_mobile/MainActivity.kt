@@ -26,12 +26,13 @@ class MainActivity : FlutterActivity() {
             ).also { it.setMethodCallHandler(handler) }
         }
         val manager = getSystemService(ConnectivityManager::class.java)
-        lan = LanChannel(manager)
+        val credentials = CredentialChannel(applicationContext)
+        lan = LanChannel(manager, credentials)
         networks = LanNetwork(manager)
         events = EventChannel(messenger, "dev.nicobrunaf.castlearq_mobile/network")
         events.setStreamHandler(networks)
         background("lan", lan)
-        background("credentials", CredentialChannel(applicationContext))
+        background("credentials", credentials)
         // La cancelación no puede esperar en la cola que atiende el socket.
         val controls = MethodChannel(messenger, "dev.nicobrunaf.castlearq_mobile/pairing")
         channels += controls

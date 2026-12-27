@@ -27,6 +27,8 @@ def certificate(public, signer, root, case):
     name = "CA" if root else "Leaf"
     start = 1 if case == "future" + name else -2
     end = -1 if case == "expired" + name else 2
+    if root and case == "long":
+        end = 24 * 31
     ca = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "Temporary CA")])
     subject = ca if root else x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "LAN")])
     path = (1 if case == "path" else 0) if root else None
@@ -110,7 +112,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
         subprocess.run(["javac", "--release", "17",
-                        "-d", folder, str(SOURCE),
+                        "-d", folder, str(SOURCE), str(SOURCE.with_name("ClientIdentity.java")),
                         str(Path(__file__).with_name("LanTlsProbe.java"))], check=True)
         ca_key = key()
         stable = certificate(ca_key.public_key(), ca_key, True, "ok")

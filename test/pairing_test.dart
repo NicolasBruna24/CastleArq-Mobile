@@ -45,10 +45,12 @@ Uint8List _response(
   bool approval = true,
   String? pin,
   String? expiry,
+  String? leaf,
 }) {
   final fields = status == 201
       ? {
           'device_id': _uuid,
+          if (leaf != null) 'client_cert_der': leaf,
           'server_id': pin ?? _pin,
           'expires_at': expiry ?? _date(approval ? 2592000 : 600),
           if (approval) 'device_token': _device else 'access_token': _access,
@@ -84,6 +86,23 @@ class _Platform implements PairingPlatform {
   bool readFailure = false;
   bool deleteFailure = false;
   bool writeFailure = false;
+  final discarded = <String>[];
+  bool invalidKey = false;
+  int verified = 0;
+  @override
+  Future<Enrollment> generate() async => Enrollment(
+    'castlearq.lan.client.v2.$_uuid',
+    Uint8List.fromList([1, 2]),
+    'b' * 64,
+  );
+  @override
+  Future<void> discard(String alias) async => discarded.add(alias);
+  @override
+  Future<void> verifyClient(PairingRecord record) async {
+    verified++;
+    if (invalidKey) throw const LanException(LanFailure.identity);
+  }
+
   int checks = 0;
   int deletes = 0;
   final writes = <Registration>[];
@@ -128,12 +147,14 @@ class _Transport implements CancellableLanTransport {
   final calls = <LanRequest>[];
   int cancellations = 0;
   String? expires;
+  int version = 1;
   int statusCode = 200;
   int capabilitiesCode = 200;
   FutureOr<Uint8List> Function(bool)? read;
   int get connections => calls
       .where(
-        (r) => ascii.decode(r.bytes).startsWith('POST /lan/v1/connections'),
+        (r) =>
+            ascii.decode(r.bytes).startsWith('POST /lan/v$version/connections'),
       )
       .length;
 
@@ -143,7 +164,7 @@ class _Transport implements CancellableLanTransport {
     return _wire(
       200,
       status
-          ? {'server_id': _pin, 'api_version': 1, 'status': 'ready'}
+          ? {'server_id': _pin, 'api_version': version, 'status': 'ready'}
           : {
               'capabilities': [
                 'capabilities.read',
@@ -163,8 +184,8 @@ class _Transport implements CancellableLanTransport {
     calls.add(request);
     final line = ascii.decode(request.bytes).split('\r\n').first;
     if (line.startsWith('GET ')) {
-      if (line != 'GET /lan/v1/status HTTP/1.1' &&
-          line != 'GET /lan/v1/capabilities HTTP/1.1') {
+      if (line != 'GET /lan/v$version/status HTTP/1.1' &&
+          line != 'GET /lan/v$version/capabilities HTTP/1.1') {
         throw StateError('Ruta GET inesperada');
       }
       return (read ?? resource)(line.contains('/status '));
@@ -208,6 +229,326 @@ void main() {
     await flow.scan();
     await flow.confirm(flow.endpoint!);
   }
+
+  group('LAN v2 con dobles de canal y red', () {
+    Uint8List success(LanRequest request) => _response(
+      201,
+      approval: request.awaitsApproval,
+      leaf: request.awaitsApproval ? 'AwQ' : null,
+    );
+
+    setUp(() {
+      platform.qr = _qr({'version': 2});
+      transport.version = 2;
+      transport.respond = success;
+    });
+
+    test('QR, cotejo previo, CSR sin certificado y tres solicitudes mTLS', () async {
+      await flow.scan();
+      expect(flow.version, 2);
+      expect(transport.calls, isEmpty);
+      expect(platform.checks, 1);
+      await flow.confirm(flow.endpoint!);
+      expect(flow.stage, PairingStage.connected);
+      expect(platform.verified, 1);
+      expect(platform.writes, [
+        Registration.provisional,
+        Registration.activated,
+      ]);
+      final requests = transport.calls;
+      expect(requests.map((r) => ascii.decode(r.bytes).split('\r\n').first), [
+        'POST /lan/v2/pairings HTTP/1.1',
+        'POST /lan/v2/connections HTTP/1.1',
+        'GET /lan/v2/status HTTP/1.1',
+        'GET /lan/v2/capabilities HTTP/1.1',
+      ]);
+      expect(requests.first.certificate, isNull);
+      final wire = ascii.decode(requests.first.bytes);
+      expect(wire, isNot(contains('Authorization:')));
+      expect(jsonDecode(wire.split('\r\n\r\n').last), {
+        'invitation': _invite,
+        'comparison_code': matches(RegExp(r'^[0-9]{8}$')),
+        'csr_der': 'AQI',
+      });
+      for (final request in requests.skip(1)) {
+        expect(request.certificate?.der, [3, 4]);
+        expect(request.certificate?.alias, 'castlearq.lan.client.v2.$_uuid');
+        expect(
+          ascii.decode(request.bytes),
+          contains('Accept-Encoding: identity\r\n'),
+        );
+        expect(
+          ascii.decode(request.bytes),
+          contains(
+            'Authorization: Bearer ${request == requests[1] ? _device : _access}\r\n',
+          ),
+        );
+      }
+      final saved = jsonDecode(utf8.decode(platform.bytes!)) as Map;
+      expect(saved['version'], 2);
+      expect(saved['client_cert_der'], 'AwQ');
+      expect(
+        saved.keys,
+        isNot(
+          anyElement(
+            isIn([
+              'invitation',
+              'access_token',
+              'csr_der',
+              'comparison_code',
+              'spki',
+            ]),
+          ),
+        ),
+      );
+      expect(platform.discarded, isEmpty);
+      await restart();
+      expect(flow.stage, PairingStage.linked);
+      expect(flow.hasAccess, isFalse);
+      await flow.reconnect();
+      expect(flow.stage, PairingStage.connected);
+      expect(transport.connections, 2);
+    });
+
+    testWidgets('Expone ambas huellas en espera y descarta un alta tardía', (
+      tester,
+    ) async {
+      final pending = Completer<Uint8List>();
+      transport.respond = (_) => pending.future;
+      await flow.scan();
+      final result = flow.confirm(flow.endpoint!);
+      await tester.pumpWidget(MaterialApp(home: HomeScreen(pairing: flow)));
+      await tester.pump();
+      expect(flow.stage, PairingStage.approval);
+      expect(find.text('b' * 64), findsOneWidget);
+      expect(find.text(_pin), findsOneWidget);
+      expect(find.text(flow.comparisonCode!), findsOneWidget);
+      expect(find.textContaining('Modo demostración local'), findsOneWidget);
+      flow.cancel();
+      pending.complete(success(transport.calls.single));
+      await result;
+      expect(flow.stage, PairingStage.idle);
+      expect(platform.discarded, ['castlearq.lan.client.v2.$_uuid']);
+      expect(platform.bytes, isNull);
+    });
+
+    test('Alta interrumpida, sin reenvío ni clave pendiente', () async {
+      transport.respond = (_) =>
+          throw const LanException(LanFailure.disconnected);
+      await pair();
+      expect(platform.discarded, hasLength(1));
+      expect(platform.bytes, isNull);
+      await restart();
+      expect(transport.calls, hasLength(1));
+    });
+
+    test(
+      'Respuesta de activación perdida y recuperación sin repetir el QR',
+      () async {
+        transport.respond = (r) {
+          if (!r.awaitsApproval) throw const LanException(LanFailure.timeout);
+          return success(r);
+        };
+        await pair();
+        expect(flow.stage, PairingStage.unavailable);
+        await restart();
+        expect(flow.stage, PairingStage.provisional);
+        expect(platform.discarded, isEmpty);
+        transport.respond = success;
+        await flow.reconnect();
+        expect(flow.stage, PairingStage.connected);
+        expect(transport.calls.where((r) => r.awaitsApproval), hasLength(1));
+      },
+    );
+
+    test('Fallo de custodia impide la activación', () async {
+      platform.writeFailure = true;
+      await pair();
+      expect(flow.stage, PairingStage.locked);
+      expect(platform.discarded, hasLength(1));
+      expect(transport.connections, 0);
+    });
+
+    test('No persiste ni activa una hoja rechazada por el canal', () async {
+      platform.invalidKey = true;
+      await pair();
+      expect(flow.stage, PairingStage.identityError);
+      expect(platform.discarded, hasLength(1));
+      expect(platform.writes, isEmpty);
+      expect(transport.connections, 0);
+    });
+
+    test(
+      'Clave perdida al restaurar, sin tráfico ni alta automática',
+      () async {
+        await pair();
+        platform.invalidKey = true;
+        await restart();
+        expect(flow.stage, PairingStage.identityError);
+        expect(transport.connections, 1);
+        expect(flow.canUnlink, isTrue);
+        await flow.unlink();
+        expect(platform.bytes, isNull);
+      },
+    );
+
+    test(
+      '401 persistente requiere revisión y conserva la clave hasta la baja',
+      () async {
+        await pair();
+        transport.statusCode = 401;
+        transport.respond = (_) => _response(401);
+        await flow.reconnect();
+        expect(flow.stage, PairingStage.review);
+        expect(transport.connections, 2);
+        expect(platform.deletes, 0);
+        await restart();
+        expect(flow.stage, PairingStage.review);
+        expect(flow.canReconnect, isTrue);
+        expect(platform.discarded, isEmpty);
+        expect(transport.connections, 2);
+        await flow.unlink();
+        expect(platform.deletes, 1);
+      },
+    );
+
+    test('Caducidad v2 queda visible y bloquea el uso', () async {
+      await pair();
+      final record = jsonDecode(utf8.decode(platform.bytes!)) as Map;
+      record['expires_at'] = _date(-1);
+      platform.bytes = utf8.encode(jsonEncode(record));
+      await restart();
+      expect(flow.stage, PairingStage.expired);
+      expect(flow.canReconnect, isFalse);
+      expect(flow.canUnlink, isTrue);
+      expect(transport.connections, 1);
+    });
+
+    testWidgets('Permisos, pérdida de Wi-Fi, renovación y 429 variable', (
+      tester,
+    ) async {
+      transport.statusCode = 403;
+      transport.capabilitiesCode = 403;
+      await pair();
+      expect(flow.stage, PairingStage.restricted);
+      transport.statusCode = transport.capabilitiesCode = 200;
+      flow.networkChanged(false);
+      expect(flow.stage, PairingStage.unavailable);
+      flow.networkChanged(true);
+      await tester.pump(const Duration(seconds: 1));
+      expect(flow.stage, PairingStage.connected);
+      expect(transport.connections, 2);
+      transport.read = (_) => ascii.encode(
+        ascii.decode(_response(429)).replaceAll('After: 60', 'After: 95'),
+      );
+      await flow.reconnect();
+      expect(flow.stage, PairingStage.throttled);
+      await tester.pump(const Duration(seconds: 61));
+      expect(flow.limited, isTrue);
+      await tester.pump(const Duration(seconds: 34));
+      expect(flow.canReconnect, isTrue);
+      await flow.unlink();
+    });
+
+    testWidgets('Renueva el acceso v2 una vez con la misma hoja', (
+      tester,
+    ) async {
+      transport.respond = (request) => request.awaitsApproval
+          ? success(request)
+          : _response(201, approval: false, expiry: _date(10));
+      await pair();
+      await tester.pump(const Duration(seconds: 11));
+      expect(flow.stage, PairingStage.connected);
+      expect(transport.connections, 2);
+      expect(transport.calls.skip(1).map((r) => r.certificate?.alias).toSet(), {
+        'castlearq.lan.client.v2.$_uuid',
+      });
+      await tester.pump(const Duration(seconds: 11));
+      expect(flow.stage, PairingStage.linked);
+      expect(transport.connections, 2);
+      await flow.unlink();
+    });
+
+    test(
+      'Reserva cuatro solicitudes con models.read sin abrir otras rutas',
+      () async {
+        transport.read = (status) => status
+            ? transport.resource(true)
+            : _wire(200, {
+                'capabilities': [
+                  'capabilities.read',
+                  'models.read',
+                  'status.read',
+                ],
+                'limits': {'requests_per_minute': 30, 'in_flight': 2},
+                'expires_at': transport.expires,
+              });
+        await pair();
+        for (var n = 0; n < 12; n++) {
+          await flow.reconnect();
+        }
+        expect(flow.stage, PairingStage.throttled);
+        expect(transport.calls, hasLength(26));
+        expect(transport.connections, 1);
+      },
+    );
+
+    test('Una credencial v1 histórica no genera una identidad nueva', () async {
+      platform.bytes = utf8.encode(
+        jsonEncode({
+          'version': 1,
+          'registration': 'activated',
+          'ip': '192.168.247.23',
+          'port': 18443,
+          'ca_der': 'AQI=',
+          'server_id': _pin,
+          'device_id': _uuid,
+          'device_token': _device,
+          'expires_at': _date(1000),
+        }),
+      );
+      transport.version = 1;
+      await restart();
+      await flow.scan();
+      expect(flow.version, 1);
+      expect(flow.stage, PairingStage.linked);
+      await flow.reconnect();
+      expect(flow.stage, PairingStage.connected);
+      expect(platform.verified, 0);
+      expect(platform.writes, isEmpty);
+      expect(transport.calls.every((r) => r.certificate == null), isTrue);
+    });
+
+    test(
+      'Registro v2 exige hoja y alias propios, sin cruce de versiones',
+      () async {
+        await pair();
+        final record = jsonDecode(utf8.decode(platform.bytes!)) as Map;
+        for (final patch in [
+          {'version': 1},
+          {'alias': 'castlearq.lan.device.v1'},
+          {'client_cert_der': 'AwQ='},
+          {'client_cert_der': ''},
+          {'client_cert_der': 'AwR'},
+          {'alias': null},
+        ]) {
+          expect(
+            () => PairingRecord.decode(
+              utf8.encode(jsonEncode({...record, ...patch})),
+            ),
+            throwsA(isA<LanException>()),
+          );
+        }
+        final saved = (await platform.read())!;
+        final legacy = Workstation(saved.station.endpoint, saved.station.caDer);
+        await expectLater(
+          LanClient(legacy, transport).connect(saved.device),
+          throwsA(isA<LanException>()),
+        );
+        expect(transport.connections, 1);
+      },
+    );
+  });
 
   test(
     'Android recupera el vínculo desde una respuesta inmutable del motor',
@@ -253,7 +594,7 @@ void main() {
       '${_qr()}\n',
       jsonEncode(_qr()),
       _qr().replaceFirst('{', '{"port":18443,'),
-      _qr({'version': 2}),
+      _qr({'version': 3}),
       _qr({'ip': '127.0.0.1'}),
       _qr({'ca_der': 'AA=='}),
       _qr({'invitation': 'x'}),

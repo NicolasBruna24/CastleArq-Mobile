@@ -17,6 +17,7 @@ abstract interface class CancellableLanTransport implements LanTransport {
 
 enum LanFailure {
   configuration,
+  storage,
   identity,
   expired,
   unsupported,
@@ -37,13 +38,17 @@ final class LanException implements Exception {
 }
 
 final class LanHttpException implements Exception {
-  const LanHttpException._(this.status, this.errorCode, this.requestId);
+  const LanHttpException._(
+    this.status,
+    this.errorCode,
+    this.requestId,
+    this.retryAfter,
+  );
 
   final int status;
   final String errorCode;
   final String requestId;
-  Duration? get retryAfter =>
-      status == 429 ? const Duration(seconds: 60) : null;
+  final Duration? retryAfter;
 
   @override
   String toString() => 'LanHttpException($status, $errorCode)';
@@ -59,8 +64,12 @@ final class LanClient {
 
   Future<DeviceCredential> pair(
     LanInvitation invitation,
-    String comparisonCode,
-  ) async {
+    String comparisonCode, {
+    Enrollment? enrollment,
+  }) async {
+    if ((workstation.version == 2) != (enrollment != null)) {
+      throw _configuration;
+    }
     if (invitation.workstation != workstation ||
         !RegExp(r'^[0-9]{8}$').hasMatch(comparisonCode)) {
       throw const LanException(LanFailure.configuration);
@@ -73,14 +82,22 @@ final class LanClient {
         body: {
           'invitation': invitation._secret,
           'comparison_code': comparisonCode,
+          if (enrollment != null) 'csr_der': enrollment._csr,
         },
       ),
     );
-    _fields(data, {'server_id', 'device_id', 'device_token', 'expires_at'});
+    _fields(data, {
+      'server_id',
+      'device_id',
+      'device_token',
+      'expires_at',
+      if (enrollment != null) 'client_cert_der',
+    });
+    _identity(data);
     return DeviceCredential._(
-      _identity(data),
-      _device(data),
-      _token(data['device_token']),
+      workstation,
+      data,
+      enrollment?.alias,
       _expiry(data),
     );
   }
@@ -94,11 +111,22 @@ final class LanClient {
       if (_device(data) != device.deviceId) {
         throw const LanException(LanFailure.identity);
       }
+      _identity(data);
+      final expiry = _expiry(data);
+      var localExpiry = expiry;
+      if (workstation.version == 2) {
+        final limit = DateTime.now().add(const Duration(seconds: 900));
+        if (expiry.isAfter(device.expiresAt) ||
+            expiry.isAfter(limit.add(const Duration(seconds: 5)))) {
+          throw _protocol;
+        }
+        if (expiry.isAfter(limit)) localExpiry = limit;
+      }
       return LanAccess._(
-        _identity(data),
-        device.deviceId,
+        device,
         _token(data['access_token']),
-        _expiry(data),
+        localExpiry,
+        expiry,
       );
     } finally {
       _connecting = false;
@@ -109,24 +137,17 @@ final class LanClient {
     final data = await _authenticated(_Route.status, access);
     _fields(data, {'server_id', 'api_version', 'status'});
     if (data['api_version'] is! int ||
-        data['api_version'] != 1 ||
+        data['api_version'] != workstation.version ||
         data['status'] != 'ready') {
       throw _protocol;
     }
-    return LanStatus._(_identity(data));
+    return LanStatus._(_identity(data), workstation.version);
   }
 
   Future<LanCapabilities> capabilities(LanAccess access) async {
     final data = await _authenticated(_Route.capabilities, access);
     _fields(data, {'capabilities', 'limits', 'expires_at'});
-    final grants = switch (data['capabilities']) {
-      ['capabilities.read'] => const ['capabilities.read'],
-      ['capabilities.read', 'status.read'] => const [
-        'capabilities.read',
-        'status.read',
-      ],
-      _ => throw _protocol,
-    };
+    final grants = _permissions(data['capabilities'], workstation.version);
     final limits = data['limits'];
     if (limits is! _Json) throw _protocol;
     _fields(limits, {'requests_per_minute', 'in_flight'});
@@ -137,7 +158,8 @@ final class LanClient {
         quota <= 0 ||
         parallel is! int ||
         parallel <= 0 ||
-        expires != access.expiresAt) {
+        (workstation.version == 2 && (quota != 30 || parallel != 2)) ||
+        expires != access._serverExpiry) {
       throw _protocol;
     }
     return LanCapabilities._(grants, quota, parallel, expires);
@@ -151,7 +173,7 @@ final class LanClient {
   }
 
   Future<_Json> _authenticated(_Route route, _Credential credential) {
-    if (credential.serverId != workstation.serverId) {
+    if (!credential._matches(workstation)) {
       throw const LanException(LanFailure.identity);
     }
     return _send(
@@ -160,6 +182,7 @@ final class LanClient {
         route,
         credential.expiresAt,
         bearer: credential._secret,
+        certificate: credential.certificate,
       ),
     );
   }
@@ -168,7 +191,7 @@ final class LanClient {
     _checkExpiry(request.expiresAt);
     try {
       final bytes = await _transport.exchange(request).timeout(request.timeout);
-      return _response(request._route, bytes);
+      return _response(request._route, bytes, workstation.version);
     } on LanException {
       rethrow;
     } on LanHttpException {

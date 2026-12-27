@@ -24,6 +24,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import javax.net.ssl.KeyManager;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSession;
@@ -43,7 +44,7 @@ final class LanTls {
         if (!condition) throw new CertificateException();
     }
 
-    private static void profile(X509Certificate cert, Date now) throws GeneralSecurityException {
+    static void profile(X509Certificate cert, Date now) throws GeneralSecurityException {
         cert.checkValidity(now);
         require(now.before(cert.getNotAfter()) && !cert.hasUnsupportedCriticalExtension());
         require("1.2.840.10045.4.3.2".equals(cert.getSigAlgOID())); // ECDSA con SHA-256
@@ -58,16 +59,25 @@ final class LanTls {
                 && expected.getCofactor() == actual.getCofactor());
     }
 
-    static X509Certificate root(byte[] der, String pin) throws GeneralSecurityException {
-        require(der.length > 0 && der.length <= 4096 && pin.matches("[0-9a-f]{64}"));
+    static String fingerprint(byte[] der) throws GeneralSecurityException {
         StringBuilder hex = new StringBuilder();
         for (byte b : MessageDigest.getInstance("SHA-256").digest(der)) {
             hex.append(String.format(Locale.ROOT, "%02x", b & 255));
         }
-        require(pin.contentEquals(hex));
-        X509Certificate ca = (X509Certificate) CertificateFactory.getInstance("X.509")
+        return hex.toString();
+    }
+
+    static X509Certificate certificate(byte[] der) throws GeneralSecurityException {
+        require(der.length > 0 && der.length <= 4096);
+        X509Certificate cert = (X509Certificate) CertificateFactory.getInstance("X.509")
                 .generateCertificate(new ByteArrayInputStream(der));
-        require(Arrays.equals(der, ca.getEncoded()));
+        require(Arrays.equals(der, cert.getEncoded()));
+        return cert;
+    }
+
+    static X509Certificate root(byte[] der, String pin) throws GeneralSecurityException {
+        X509Certificate ca = certificate(der);
+        require(fingerprint(der).equals(pin));
         profile(ca, new Date());
         require(ca.getSubjectX500Principal().equals(ca.getIssuerX500Principal()));
         ca.verify(ca.getPublicKey());
@@ -79,14 +89,14 @@ final class LanTls {
         return ca;
     }
 
-    private static SSLContext context(X509Certificate ca) throws GeneralSecurityException, IOException {
+    private static SSLContext context(X509Certificate ca, ClientIdentity client) throws GeneralSecurityException, IOException {
         KeyStore anchors = KeyStore.getInstance(KeyStore.getDefaultType());
         anchors.load(null, null);
         anchors.setCertificateEntry("workstation", ca);
         TrustManagerFactory trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
         trust.init(anchors);
         SSLContext context = SSLContext.getInstance("TLS");
-        context.init(null, trust.getTrustManagers(), null);
+        context.init(client == null ? new KeyManager[0] : new KeyManager[]{client}, trust.getTrustManagers(), null);
         return context;
     }
 
@@ -130,9 +140,12 @@ final class LanTls {
         return response.toByteArray();
     }
 
+    interface SocketPolicy { void configure(SSLSocket socket); }
+
     /** Recibe un TCP conectado. El plazo absoluto cubre también escritura y goteo. */
     static byte[] exchange(Socket raw, String ip, int port, byte[] der, String pin,
-                           byte[] request, long expiresAt, int timeoutMs)
+                           byte[] request, long expiresAt, int timeoutMs,
+                           ClientIdentity client, SocketPolicy policy)
             throws GeneralSecurityException, IOException {
         ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
         AtomicBoolean timedOut = new AtomicBoolean();
@@ -142,10 +155,13 @@ final class LanTls {
                 try { raw.close(); } catch (IOException ignored) {}
             }, timeoutMs, TimeUnit.MILLISECONDS);
             X509Certificate ca = root(der, pin);
-            try (SSLSocket tls = (SSLSocket) context(ca).getSocketFactory()
+            try (SSLSocket tls = (SSLSocket) context(ca, client).getSocketFactory()
                     .createSocket(owned, ip, port, true)) {
+                policy.configure(tls);
+                if (client != null) client.bind(tls, ca);
                 tls.setSoTimeout(5000);
                 verifyPeer(tls, ip, ca);
+                if (client != null) client.verifySent(tls.getSession().getLocalCertificates());
                 tls.setSoTimeout(timeoutMs);
                 if (System.currentTimeMillis() >= expiresAt) throw new Expired();
                 tls.getOutputStream().write(request);

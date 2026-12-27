@@ -37,6 +37,7 @@ final class AndroidLanTransport implements CancellableLanTransport {
         'serverId': station.serverId,
         'caDer': station.caDer,
         'request': request.bytes,
+        if (request.certificate case final cert?) ...cert.arguments,
         'expiresAt': request.expiresAt.millisecondsSinceEpoch,
         'deadline': DateTime.now().add(request.timeout).millisecondsSinceEpoch,
         'approval': request.awaitsApproval,

@@ -16,17 +16,32 @@ final class LanRequest {
     this.workstation,
     this._route,
     this.expiresAt, {
+    this.certificate,
     String? bearer,
     Map<String, String>? body,
   }) {
     final payload = body == null ? '' : jsonEncode(body);
+    if ((workstation.version == 2 && !awaitsApproval) !=
+            (certificate != null) ||
+        (bearer == null) != awaitsApproval ||
+        (body != null) != awaitsApproval) {
+      throw _configuration;
+    }
     final endpoint = workstation.endpoint;
     final head = StringBuffer()
-      ..write('${_route.method} /lan/v1/${_route.name} HTTP/1.1\r\n')
+      ..write(
+        '${_route.method} /lan/v${workstation.version}/${_route.name} HTTP/1.1\r\n',
+      )
       ..write('Host: ${endpoint.ip}:${endpoint.port}\r\n')
       ..write('Connection: close\r\n');
+    if (workstation.version == 2) {
+      head.write('Accept: application/json\r\nAccept-Encoding: identity\r\n');
+    }
     if (bearer != null) head.write('Authorization: Bearer $bearer\r\n');
     if (body != null) {
+      if (utf8.encode(payload).length > 4096) {
+        throw const LanException(LanFailure.tooLarge);
+      }
       head.write(
         'Content-Type: application/json\r\n'
         'Content-Length: ${utf8.encode(payload).length}\r\n',
@@ -36,6 +51,7 @@ final class LanRequest {
   }
 
   final Workstation workstation;
+  final ClientCertificate? certificate;
   final _Route _route;
   final DateTime expiresAt;
   late final Uint8List bytes;
@@ -56,7 +72,7 @@ const _errors = {
   431: 'HEADERS_TOO_LARGE',
 };
 
-_Json _response(_Route route, Uint8List bytes) {
+_Json _response(_Route route, Uint8List bytes, int version) {
   const tooLarge = LanException(LanFailure.tooLarge);
   const disconnected = LanException(LanFailure.disconnected);
   if (bytes.length > 8192 + 4096) throw tooLarge;
@@ -95,17 +111,30 @@ _Json _response(_Route route, Uint8List bytes) {
     if (bytes.length != end) throw _protocol;
     final data = _jsonObject(utf8.decoder.convert(bytes, offset));
     if (status == route.success) return data;
-    final code = _errors[status];
+    final code =
+        _errors[status] ??
+        (version == 2
+            ? const {409: 'BUSY', 503: 'UNAVAILABLE', 504: 'TIMEOUT'}[status]
+            : null);
+    Duration? retry;
+    if (status == 429) {
+      final raw = headers['retry-after'] ?? '';
+      if (!RegExp(r'^[1-9][0-9]*$').hasMatch(raw) ||
+          raw.length > 12 ||
+          (version == 1 && raw != '60')) {
+        throw _protocol;
+      }
+      retry = Duration(seconds: int.parse(raw));
+    }
     final id = data['request_id'];
     _fields(data, {'error_code', 'request_id'});
     if (code == null ||
         data['error_code'] != code ||
         id is! String ||
-        !RegExp(r'^[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}$').hasMatch(id) ||
-        (status == 429 && headers['retry-after'] != '60')) {
+        !RegExp(r'^[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}$').hasMatch(id)) {
       throw _protocol;
     }
-    throw LanHttpException._(status, code, id);
+    throw LanHttpException._(status, code, id, retry);
   } on FormatException {
     throw _protocol;
   }

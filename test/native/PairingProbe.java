@@ -45,14 +45,16 @@ public final class PairingProbe {
         int size = 720, stride = 736;
         byte[] y = new byte[stride * size];
         check(PairingQr.decode(y, stride, size, size) == null);
-        String payload = "{\"version\":1,\"fixture\":\"" + "a".repeat(800) + "\"}";
-        BitMatrix qr = new QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, size, size);
-        for (int row = 0; row < size; row++) {
-            for (int col = 0; col < size; col++) {
-                y[stride * row + col] = qr.get(col, row) ? 0 : (byte) 255;
+        for (int version : new int[]{1, 2}) {
+            String payload = "{\"version\":" + version + ",\"fixture\":\"" + "a".repeat(800) + "\"}";
+            BitMatrix qr = new QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, size, size);
+            for (int row = 0; row < size; row++) {
+                for (int col = 0; col < size; col++) {
+                    y[stride * row + col] = qr.get(col, row) ? 0 : (byte) 255;
+                }
             }
+            check(payload.equals(PairingQr.decode(y, stride, size, size)));
         }
-        check(payload.equals(PairingQr.decode(y, stride, size, size)));
-        System.out.println("ZXing: 2 OK");
+        System.out.println("ZXing: 3 OK");
     }
 }

@@ -7,6 +7,8 @@ extension WorkstationStatusPresentation on PairingStage {
     PairingStage.loading => 'Recuperando vinculación',
     PairingStage.idle || PairingStage.unsupported => 'Desconectado',
     PairingStage.scanning => 'Leyendo invitación',
+    PairingStage.generating => 'Generando identidad de dispositivo',
+    PairingStage.expired => 'Credencial vencida',
     PairingStage.confirm => 'Verifica la workstation',
     PairingStage.approval => 'Esperando aprobación',
     PairingStage.saving => 'Guardando credencial',
@@ -25,6 +27,7 @@ extension WorkstationStatusPresentation on PairingStage {
   };
 
   String get description => switch (this) {
+    PairingStage.expired => 'Revisa el vínculo en Core, desvincula este teléfono y solicita un QR nuevo.',
     PairingStage.throttled =>
       'Espera a que termine la pausa antes de volver a conectar.',
     PairingStage.idle ||
@@ -54,6 +57,7 @@ extension WorkstationStatusPresentation on PairingStage {
   IconData get icon => switch (this) {
     PairingStage.connected => Icons.verified_outlined,
     PairingStage.restricted || PairingStage.review => Icons.lock_outline,
+    PairingStage.expired ||
     PairingStage.identityError ||
     PairingStage.locked => Icons.warning_amber_rounded,
     PairingStage.unavailable => Icons.wifi_off,
@@ -63,6 +67,7 @@ extension WorkstationStatusPresentation on PairingStage {
   };
 
   Color color(ColorScheme scheme) => switch (this) {
+    PairingStage.expired ||
     PairingStage.identityError ||
     PairingStage.locked ||
     PairingStage.unavailable => scheme.error,

@@ -5,6 +5,9 @@ plugins {
 }
 
 android {
+    // Los tres módulos BC 1.86 llevan el mismo aviso MIT.
+    packaging.resources.merges += "META-INF/LICENSE.md"
+
     namespace = "dev.nicobrunaf.castlearq_mobile"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
@@ -49,6 +52,7 @@ flutter {
 }
 
 dependencies {
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.86")
     implementation("androidx.camera:camera-camera2:1.5.3")
     implementation("androidx.camera:camera-lifecycle:1.5.3")
     implementation("androidx.camera:camera-view:1.5.3")

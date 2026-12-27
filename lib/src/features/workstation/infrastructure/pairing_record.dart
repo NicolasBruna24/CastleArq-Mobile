@@ -49,7 +49,7 @@ enum Registration { provisional, activated, review }
 /// Un único registro autenticado. El tipo impide serializar un acceso temporal.
 final class PairingRecord {
   PairingRecord(this.station, this.device, this.registration) {
-    if (station.serverId != device.serverId) {
+    if (!device._matches(station)) {
       throw const LanException(LanFailure.identity);
     }
   }
@@ -60,7 +60,11 @@ final class PairingRecord {
 
   Uint8List encode() => utf8.encode(
     jsonEncode({
-      'version': 1,
+      'version': station.version,
+      if (device.certificate case final cert?) ...{
+        'alias': cert.alias,
+        'client_cert_der': _encodeDer(cert.der),
+      },
       'ip': station.endpoint.ip,
       'port': station.endpoint.port,
       'ca_der': base64Url.encode(station.caDer),
@@ -89,6 +93,7 @@ final class PairingRecord {
         'device_token',
         'expires_at',
         'registration',
+        if (data['version'] == 2) ...{'alias', 'client_cert_der'},
       });
       if (data
           case {
@@ -99,10 +104,11 @@ final class PairingRecord {
             'server_id': String pin,
             'registration': String state,
           }
-          when version == 1) {
+          when version == 1 || version == 2) {
         final station = Workstation(
           LanEndpoint(ip, port, pin),
           base64Url.decode(der),
+          version: version,
         );
         final registration = Registration.values
             .where((v) => v.name == state)
@@ -111,10 +117,10 @@ final class PairingRecord {
         return PairingRecord(
           station,
           DeviceCredential._(
-            pin,
-            _device(data),
-            _token(data['device_token']),
-            _expiry(data),
+            station,
+            data,
+            version == 2 ? _alias(data['alias']) : null,
+            _expiry(data, check: version == 1),
           ),
           registration,
         );

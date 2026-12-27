@@ -13,6 +13,7 @@ enum PairingStage {
   idle,
   scanning,
   confirm,
+  generating,
   approval,
   saving,
   activating,
@@ -27,6 +28,7 @@ enum PairingStage {
   linked,
   review,
   locked,
+  expired,
 }
 
 /// Un solo flujo de vinculación y conexión. La etapa y las lecturas se
@@ -46,7 +48,8 @@ final class PairingController extends ChangeNotifier {
       _foreground &&
       !limited &&
       _deviceId != null &&
-      const {
+      {
+        if (_station?.version == 2) PairingStage.review,
         PairingStage.linked,
         PairingStage.provisional,
         PairingStage.connected,
@@ -71,6 +74,10 @@ final class PairingController extends ChangeNotifier {
   String? _message;
   String? get message => _message;
   PairingCandidate? _candidate;
+  int? get version => (_candidate?.workstation ?? _station)?.version;
+  String? _spki;
+  String? get spki => _spki;
+  String? _alias;
   String? _code;
   String? get comparisonCode => _code;
   Workstation? _station;
@@ -89,6 +96,7 @@ final class PairingController extends ChangeNotifier {
   bool get canCancel => const {
     PairingStage.scanning,
     PairingStage.confirm,
+    PairingStage.generating,
     PairingStage.approval,
     PairingStage.activating,
     PairingStage.connecting,
@@ -105,6 +113,7 @@ final class PairingController extends ChangeNotifier {
   void _clearInvitation() {
     _candidate = null;
     _code = null;
+    _spki = null;
     _invitationTimer?.cancel();
   }
 
@@ -122,6 +131,7 @@ final class PairingController extends ChangeNotifier {
     _budget.limit = 30;
     _station = null;
     _deviceId = null;
+    _alias = null;
     _saved = PairingStage.idle;
   }
 
@@ -136,6 +146,7 @@ final class PairingController extends ChangeNotifier {
   void _remember(PairingRecord record) {
     _station = record.station;
     _deviceId = record.device.deviceId;
+    _alias = record.device.certificate?.alias;
     _saved = switch (record.registration) {
       Registration.provisional => PairingStage.provisional,
       Registration.activated => PairingStage.linked,
@@ -163,6 +174,13 @@ final class PairingController extends ChangeNotifier {
       if (!_current(id)) return;
       if (record != null) {
         _remember(record);
+        if (!record.device.expiresAt.isAfter(DateTime.now())) {
+          return await _expire();
+        }
+        if (record.device.certificate != null) {
+          await _platform.verifyClient(record);
+          if (!_current(id)) return;
+        }
         if (connect && _foreground && linked && !limited) {
           await _connect(record, id);
           return;
@@ -178,6 +196,8 @@ final class PairingController extends ChangeNotifier {
         );
       } else if (e is LanException && e.failure == LanFailure.expired) {
         await _expire();
+      } else if (e is LanException && e.failure == LanFailure.identity) {
+        _networkFailure(e);
       } else {
         _lock();
       }
@@ -237,24 +257,47 @@ final class PairingController extends ChangeNotifier {
     final id = ++_epoch;
     final candidate = _candidate!;
     _invitationTimer?.cancel();
+    Enrollment? enrollment;
+    var saved = false;
     try {
       final invitation = candidate.confirm(checked);
+      if (invitation.workstation.version == 2) {
+        _show(PairingStage.generating);
+        enrollment = await _platform.generate();
+        if (!_current(id)) return;
+        _spki = enrollment.spki;
+      }
       _code = Random.secure().nextInt(100000000).toString().padLeft(8, '0');
       _show(PairingStage.approval);
       final device = await LanClient(
         invitation.workstation,
         _budget,
-      ).pair(invitation, _code!);
+      ).pair(invitation, _code!, enrollment: enrollment);
       if (!_current(id)) return;
-      _clearInvitation();
       final record = PairingRecord(
         invitation.workstation,
         device,
         Registration.provisional,
       );
+      if (device.certificate != null) {
+        final issued = device.expiresAt.subtract(const Duration(days: 30));
+        final delay = issued.difference(DateTime.now());
+        // Desfase pequeño observado en 04. Nunca aceptar una hoja antes de su inicio.
+        if (delay > Duration.zero && delay <= const Duration(seconds: 5)) {
+          await Future<void>.delayed(delay);
+          if (!_current(id)) return;
+        }
+        await _platform.verifyClient(record);
+        if (!_current(id)) return;
+        if (!DateTime.now().isBefore(issued.add(const Duration(seconds: 60)))) {
+          throw const LanException(LanFailure.timeout);
+        }
+      }
+      _clearInvitation();
       _show(PairingStage.saving);
       // Persistir antes de activar: una respuesta perdida puede ocultar un alta efectiva.
       await _platform.save(record);
+      saved = true;
       if (!_current(id)) return;
       _remember(record);
       if (!_foreground) return _show(_saved);
@@ -263,11 +306,22 @@ final class PairingController extends ChangeNotifier {
     } catch (e) {
       if (!_current(id)) return;
       _clearInvitation();
-      if (_stage == PairingStage.saving) return _lock();
+      if (_stage == PairingStage.saving || e == PairingFailure.storage) {
+        return _lock();
+      }
       _networkFailure(
         e,
         invitationExpired: !candidate.expiresAt.isAfter(DateTime.now()),
       );
+    } finally {
+      if (!saved && enrollment != null) {
+        try {
+          await _platform.discard(enrollment.alias);
+        } catch (_) {
+          // El siguiente arranque sin registro también recoge claves huérfanas.
+          if (_current(id)) _lock();
+        }
+      }
     }
   }
 
@@ -287,12 +341,26 @@ final class PairingController extends ChangeNotifier {
           record.station.serverId != _station?.serverId ||
           record.station.endpoint.ip != _station?.endpoint.ip ||
           record.station.endpoint.port != _station?.endpoint.port ||
-          record.registration == Registration.review) {
+          record.station.version != _station?.version ||
+          record.device.certificate?.alias != _alias ||
+          (record.registration == Registration.review &&
+              record.station.version != 2)) {
         return _lock();
+      }
+      if (!record.device.expiresAt.isAfter(DateTime.now())) {
+        return await _expire();
+      }
+      if (record.device.certificate != null) {
+        await _platform.verifyClient(record);
+        if (!_current(id)) return;
       }
       await _connect(record, id);
     } catch (e) {
       if (!_current(id)) return;
+      if (e is LanException && e.failure == LanFailure.identity) {
+        _dropAccess();
+        return _networkFailure(e);
+      }
       if (e is LanException && e.failure == LanFailure.expired) {
         return _expire();
       }
@@ -303,7 +371,7 @@ final class PairingController extends ChangeNotifier {
   Future<void> _connect(PairingRecord record, int id) async {
     final client = LanClient(record.station, _budget);
     var refreshed = false;
-    var provisional = record.registration == Registration.provisional;
+    var provisional = record.registration != Registration.activated;
     var authenticating = false;
     _accessTimer?.cancel();
     while (_current(id) && _foreground) {
@@ -335,7 +403,13 @@ final class PairingController extends ChangeNotifier {
         if (!_current(id)) return;
         if (!hasAccess) throw const LanException(LanFailure.expired);
         _availability = check;
-        _budget.limit = check.capabilities?.requestsPerMinute ?? _budget.limit;
+        final grants = check.capabilities;
+        if (grants != null) {
+          // Con models.read Core reserva cuatro plazas para control de sesión.
+          _budget.limit = grants.capabilities.contains('models.read')
+              ? 26
+              : grants.requestsPerMinute;
+        }
         _accessTimer = Timer(
           access.expiresAt.difference(DateTime.now()),
           _accessExpired,
@@ -347,7 +421,12 @@ final class PairingController extends ChangeNotifier {
       } catch (e) {
         if (!_current(id)) return;
         _dropAccess();
-        if (!record.device.expiresAt.isAfter(DateTime.now())) return _expire();
+        if (!record.device.expiresAt.isAfter(DateTime.now())) {
+          return await _expire();
+        }
+        if (e is LanException && e.failure == LanFailure.storage) {
+          return _lock();
+        }
         final unauthorized = e is LanHttpException && e.status == 401;
         final expired = e is LanException && e.failure == LanFailure.expired;
         if (!authenticating && (unauthorized || expired) && !refreshed) {
@@ -400,7 +479,7 @@ final class PairingController extends ChangeNotifier {
     if (_disposed || !_foreground) return;
     _recovery?.cancel();
     if (!available) {
-      if (stage == PairingStage.approval) {
+      if (stage == PairingStage.approval || stage == PairingStage.generating) {
         cancel();
         return;
       }
@@ -462,8 +541,8 @@ final class PairingController extends ChangeNotifier {
       LanHttpException(status: 429) ||
       LanException(
         failure: LanFailure.rateLimited,
-      ) => 'Demasiados intentos. Espera 60 segundos.',
-      LanException(failure: LanFailure.identity) => 'No se pudo verificar la identidad TLS. Comprueba la huella y los relojes. Si cambió la CA, desvincula y verifica un nuevo QR.',
+      ) => 'Demasiados intentos. Espera ${retry!.inSeconds} segundos.',
+      LanException(failure: LanFailure.identity) => 'No se pudo verificar la identidad TLS. Comprueba la huella y los relojes. Si se perdió la clave o cambió la CA, revisa la baja en Core y vincula con un QR nuevo.',
       LanException(failure: LanFailure.expired) when _station == null =>
         'Invitación vencida. Solicita otro QR.',
       _ when invitationExpired => 'Invitación vencida. Solicita otro QR.',
@@ -504,6 +583,13 @@ final class PairingController extends ChangeNotifier {
   Future<void> _expire() async {
     if (_disposed) return;
     unawaited(_abort());
+    if (_station?.version == 2) {
+      ++_epoch;
+      _dropAccess();
+      _credentialTimer?.cancel();
+      _saved = PairingStage.expired;
+      return _show(_saved);
+    }
     await _erase('Credencial vencida. Solicita una nueva invitación.');
   }
 

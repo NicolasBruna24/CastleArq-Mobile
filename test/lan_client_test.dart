@@ -96,6 +96,157 @@ void main() {
     return client.connect(device);
   }
 
+  group('Contratos v2', () {
+    final v2 = LanInvitation.parse(
+      jsonEncode({...envelope, 'version': 2}),
+      expected,
+    );
+    final enrollment = Enrollment(
+      'castlearq.lan.client.v2.$deviceId',
+      Uint8List.fromList([1, 2]),
+      'e' * 64,
+    );
+    final issued = {...paired, 'client_cert_der': 'AwQ'};
+    late LanClient mutual;
+    setUp(() => mutual = LanClient(v2.workstation, transport));
+
+    Future<DeviceCredential> issue() {
+      transport.reply = () => _response(201, issued);
+      return mutual.pair(v2, code, enrollment: enrollment);
+    }
+
+    test('No cruza versión, puerto ni credenciales entre clientes', () async {
+      await expectLater(
+        client.pair(invitation, code, enrollment: enrollment),
+        _fails(LanFailure.configuration),
+      );
+      await expectLater(
+        mutual.pair(v2, code),
+        _fails(LanFailure.configuration),
+      );
+      expect(transport.requests, isEmpty);
+      final legacy = await pair();
+      final device = await issue();
+      transport.reply = () => _response(201, connected);
+      final session = await mutual.connect(device);
+      final oldAccess = await client.connect(legacy);
+      await expectLater(mutual.connect(legacy), _fails(LanFailure.identity));
+      await expectLater(client.connect(device), _fails(LanFailure.identity));
+      await expectLater(client.status(session), _fails(LanFailure.identity));
+      await expectLater(
+        mutual.capabilities(oldAccess),
+        _fails(LanFailure.identity),
+      );
+      final other = Workstation(
+        LanEndpoint(ip, port + 1, pin),
+        station.caDer,
+        version: 2,
+      );
+      await expectLater(
+        LanClient(other, transport).status(session),
+        _fails(LanFailure.identity),
+      );
+      expect(transport.requests, hasLength(4));
+    });
+
+    test(
+      'Rechaza alta sin hoja, CSR sobredimensionada y versión incoherente',
+      () async {
+        expect(
+          () => Enrollment(enrollment.alias, Uint8List(2049), enrollment.spki),
+          _fails(LanFailure.configuration),
+        );
+        transport.reply = () => _response(201, paired);
+        await expectLater(
+          mutual.pair(v2, code, enrollment: enrollment),
+          _fails(LanFailure.protocol),
+        );
+        transport.reply = () => _response(201, issued);
+        await expectLater(
+          client.pair(invitation, code),
+          _fails(LanFailure.protocol),
+        );
+        final device = await issue();
+        transport.reply = () => _response(201, connected);
+        final session = await mutual.connect(device);
+        transport.reply = () => _response(200, status);
+        await expectLater(mutual.status(session), _fails(LanFailure.protocol));
+      },
+    );
+
+    test('Los nueve permisos no habilitan rutas adicionales y se valida la política', () async {
+      final device = await issue();
+      transport.reply = () => _response(201, connected);
+      final access = await mutual.connect(device);
+      const full = [
+        'capabilities.read',
+        'models.read',
+        'sessions.close',
+        'sessions.create',
+        'sessions.read',
+        'status.read',
+        'turns.cancel',
+        'turns.generate',
+        'turns.stream',
+      ];
+      transport.reply = () => _response(200, {...grants, 'capabilities': full});
+      expect((await mutual.capabilities(access)).capabilities, full);
+      for (final values in [
+        full.reversed.toList(),
+        [...full, 'turns.stream'],
+        ['capabilities.read', 'unknown'],
+        ['capabilities.read', 'models.read'],
+        ['capabilities.read', 'models.read', 'sessions.create', 'status.read'],
+        full.sublist(0, 8),
+      ]) {
+        transport.reply = () =>
+            _response(200, {...grants, 'capabilities': values});
+        await expectLater(
+          mutual.capabilities(access),
+          _fails(LanFailure.protocol),
+        );
+      }
+      expect(
+        transport.requests
+            .skip(2)
+            .every(
+              (r) =>
+                  ascii.decode(r.bytes).startsWith('GET /lan/v2/capabilities '),
+            ),
+        isTrue,
+      );
+    });
+
+    test('El puente mTLS transporta solo la referencia, hoja e identidad del dispositivo', () async {
+      const channel = MethodChannel('dev.nicobrunaf.castlearq_mobile/lan');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final args = call.arguments as Map;
+        if (args['approval'] == true) {
+          expect(args.containsKey('alias'), isFalse);
+          expect(args.containsKey('leaf'), isFalse);
+          return _response(201, issued);
+        }
+        expect(args['alias'], enrollment.alias);
+        expect(args['leaf'], [3, 4]);
+        expect(args['deviceId'], deviceId);
+        expect(
+          args['deviceExpiry'],
+          DateTime.parse(expires).millisecondsSinceEpoch,
+        );
+        return _response(201, connected);
+      });
+      final android = LanClient(v2.workstation, AndroidLanTransport());
+      final device = await android.pair(v2, code, enrollment: enrollment);
+      expect(
+        (await android.connect(device)).certificate,
+        same(device.certificate),
+      );
+    });
+  });
+
   test('Solo IPv4 privada canónica, HTTPS, rango de puertos y SHA-256', () {
     for (final address in ['10.0.0.1', '172.16.0.1', '172.31.255.1', ip]) {
       for (final p in [1024, 65535]) {
@@ -146,7 +297,7 @@ void main() {
     () {
       for (final patch in [
         {'version': 1.0},
-        {'version': 2},
+        {'version': 3},
         {'port': port + 1},
         {'port': port.toDouble()},
         {'ip': '10.2.1.4'},

@@ -10,6 +10,9 @@ abstract interface class PairingPlatform {
   Future<String?> scan();
   Future<void> leave();
   Future<void> verifyRoot(Workstation station);
+  Future<Enrollment> generate();
+  Future<void> discard(String alias);
+  Future<void> verifyClient(PairingRecord record);
   Future<PairingRecord?> read();
   Future<void> save(PairingRecord record);
   Future<void> delete();
@@ -68,6 +71,30 @@ final class AndroidPairingPlatform implements PairingPlatform {
     'serverId': station.serverId,
     'caDer': station.caDer,
   });
+
+  @override
+  Future<Enrollment> generate() async {
+    final result = await _call<Object>('generate');
+    if (result case {
+      'alias': String alias,
+      'csr': Uint8List csr,
+      'spki': String spki,
+    }) {
+      return Enrollment(alias, csr, spki);
+    }
+    throw PairingFailure.storage;
+  }
+
+  @override
+  Future<void> discard(String alias) => _call<void>('discard', alias);
+
+  @override
+  Future<void> verifyClient(PairingRecord record) =>
+      _call<void>('verifyClient', {
+        'serverId': record.station.serverId,
+        'caDer': record.station.caDer,
+        ...record.device.certificate!.arguments,
+      });
 
   @override
   Future<PairingRecord?> read() async {
